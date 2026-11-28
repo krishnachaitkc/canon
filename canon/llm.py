@@ -235,7 +235,7 @@ PROVIDER_NAMES = {
 KEY_HINTS = {
     "deepseek": "DeepSeek keys normally start with sk-. Copy one from platform.deepseek.com.",
     "openai": "OpenAI keys normally start with sk-. Copy one from platform.openai.com.",
-    "gemini": "Google AI Studio keys normally start with AIza.",
+    "gemini": "Google AI Studio keys start with AQ. (new) or AIza (older).",
     "anthropic": "Copy a key from console.anthropic.com.",
 }
 

@@ -71,7 +71,7 @@ SLOW_MODEL_NOTE = (
 KEY_HELP = {
     "No AI": "No key is used, and nothing leaves this machine.",
     "Gemini": (
-        "Paste a Google AI Studio key (normally starts with AIza), or leave it empty "
+        "Paste a Google AI Studio key (starts with AQ. or AIza), or leave it empty "
         "to use the server key."
     ),
     "DeepSeek": (
@@ -117,6 +117,10 @@ WHAT_IT_FINDS = [
 ]
 
 
+# AI Studio now issues "AQ." keys; older keys start with "AIza". Both work.
+GOOGLE_KEY_PREFIXES = ("AQ.", "AIza")
+
+
 def key_warning(choice: str, key: str) -> str | None:
     """A hint when a pasted key does not look like the chosen provider's key. Never blocks."""
     value = (key or "").strip()
@@ -128,9 +132,9 @@ def key_warning(choice: str, key: str) -> str | None:
             "This does not look like a DeepSeek key (they normally start with sk-). "
             "If it belongs to another provider, choose Other model and enter that provider's base URL."
         )
-    if choice == "Gemini free" and not value.startswith("AIza"):
+    if choice == "Gemini free" and not value.startswith(GOOGLE_KEY_PREFIXES):
         return (
-            "This does not look like a Google AI Studio key (they normally start with AIza). "
+            "This does not look like a Google AI Studio key (they start with AQ. or AIza). "
             "Check the key, or choose Other model for another provider."
         )
     return None

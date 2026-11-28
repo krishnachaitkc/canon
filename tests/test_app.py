@@ -66,6 +66,8 @@ def test_key_warning_flags_a_key_from_another_provider():
     assert canon_app.key_warning("DeepSeek", "fb0530f7-78c2-4472-aa9f-cd0ce5aaaaff")
     assert canon_app.key_warning("DeepSeek", "sk-abc") is None
     assert canon_app.key_warning("Gemini free", "AIzaSy-test") is None
+    assert canon_app.key_warning("Gemini free", "AQ.Ab8-test") is None
+    assert canon_app.key_warning("Gemini free", "sk-abc")
     assert canon_app.key_warning("Code only", "anything") is None
 
 

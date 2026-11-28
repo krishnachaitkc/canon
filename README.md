@@ -60,6 +60,6 @@ Canon shows the cause in plain words, a short "What to do next" list, and the pr
 - **HTTP 401 / "rejected the API key"** means the key does not belong to the chosen provider. Leave the key field empty to use the server key, paste the provider's own key, or choose **Code only**.
 - **HTTP 402 / "out of credit"** means the provider account needs credit.
 - **HTTP 429 / quota** means the free allowance is used up; wait for the reset, switch models, or run **Code only**.
-- A key pasted for **DeepSeek** normally starts with `sk-`; a **Gemini** key normally starts with `AIza`. If your key is from another provider, choose **Custom** and enter that provider's base URL.
+- A key pasted for **DeepSeek** normally starts with `sk-`; a **Gemini** key starts with `AQ.` (new) or `AIza` (older). If your key is from another provider, choose **Custom** and enter that provider's base URL.
 
 Kuku's script pack is not in this repository. `samples/ravenscar` is an original four-episode show written for testing.
