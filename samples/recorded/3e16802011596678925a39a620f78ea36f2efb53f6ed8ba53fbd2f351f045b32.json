@@ -1,0 +1,16 @@
+{
+ "episodes": [
+  {
+   "episode": 1,
+   "label": "EDMUND",
+   "confidence": "high",
+   "reason": "The over-the-shoulder shot past Edmund and the on-screen Edmund credit while the STRANGER speaks identify him as Edmund, matching the note that establishes Edmund Thorne's return."
+  },
+  {
+   "episode": 4,
+   "label": "NONE",
+   "confidence": "low",
+   "reason": "No name, camera identification, relation, or repeated event ties the Crown messenger to another label; the only Crown reference is generic to the ROYAL GUARD in E2, so he is a separate person."
+  }
+ ]
+}

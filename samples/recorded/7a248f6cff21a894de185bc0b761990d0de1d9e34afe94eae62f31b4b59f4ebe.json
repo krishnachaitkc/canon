@@ -1,0 +1,16 @@
+{
+ "episodes": [
+  {
+   "episode": 1,
+   "label": "EDMUND",
+   "confidence": "high",
+   "reason": "The camera shows Edmund while the stranger speaks, and the notes say the episode establishes Edmund Thorne's return."
+  },
+  {
+   "episode": 4,
+   "label": "NONE",
+   "confidence": "high",
+   "reason": "The speaker is a Crown messenger in a scene with EDMUND and MARGARET, so it cannot be either, and no other listed label speaks in E4."
+  }
+ ]
+}

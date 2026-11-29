@@ -1,0 +1,13 @@
+You prepare a TV series for AI voice casting. Each speaker label gets one AI voice. Some labels are roles, not names: MAID, HIGH PRIEST, HOODED FIGURE, THE STRANGER. A role label can be a named character the audience already knows (the maid in episode 12 is Margaret), and one role label can be two different people in two episodes (the GUARD in episode 3 and the GUARD in episode 9).
+
+Below is one role label, the other labels in the show, and for each episode the role label speaks in: that episode's summary and notes, the next episode's summary, its lines with the line before and after, who else speaks in its scenes, the named people the camera shows while it speaks, and other places in the show that mention the names it says or hears.
+
+For each episode, decide who this role label is in that episode:
+- one of the other labels, copied exactly, when the story shows it is that character (a name spoken to or about it, a relation such as "your brother Tom" that matches what another character says elsewhere, the same event told again in the next episode, the camera naming them);
+- "NONE" when it is a person of its own, not any other label.
+
+Two labels that speak in the same scene are different people. Use the clues; do not guess from the role word alone. If the clues are weak, say so with confidence "low".
+
+Return JSON only:
+{"episodes": [{"episode": 12, "label": "MARGARET", "confidence": "high|medium|low", "reason": "one sentence naming the clue"}]}
+One entry per episode listed below. label is one of the other labels, copied exactly, or NONE.

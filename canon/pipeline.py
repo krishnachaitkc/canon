@@ -11,7 +11,16 @@ from .errors import describe
 from .doctor import format_findings
 from .findings import cast_rows, name_rows, sort_and_number, speaker_rows
 from .joins import find_joins
-from .judge import ModelSpec, code_names, code_speakers, judge_names, judge_speakers, judge_spelling
+from .judge import (
+    ModelSpec,
+    code_names,
+    code_speakers,
+    identity_findings,
+    judge_identity,
+    judge_names,
+    judge_speakers,
+    judge_spelling,
+)
 from .mentions import build_index
 from .names import build_candidates
 from .parse import parse_show, read_input
@@ -106,6 +115,7 @@ def run(
 
         candidates, threshold_log, stats, pairs = [], [], {}, []
         name_groups, apart, speaker_groups, verdicts = [], [], [], []
+        identity, identity_log = {}, []
         findings = []
         if "names" in selected:
             _phase("Finding name variants")
@@ -136,7 +146,14 @@ def run(
                     _phase("Judging speaker labels")
                     speaker_groups, checks = judge_speakers(stats, show, spec)
                 findings += checks
-                findings += speaker_rows(speaker_groups, show)
+                rows = speaker_rows(speaker_groups, show)
+                if not no_model:
+                    _phase("Asking who unnamed speakers are")
+                    identity = judge_identity(stats, show, index, spec)
+                    who, drop, identity_log = identity_findings(identity, stats, show, speaker_groups)
+                    rows = [f for f in rows if (f.where, f.group) not in drop]
+                    findings += who
+                findings += rows
 
         if "joins" in selected:
             _phase("Checking scene joins")
@@ -162,6 +179,8 @@ def run(
                 "names_kept_apart": apart,
                 "speakers": [g.model_dump() for g in speaker_groups],
                 "spelling_verdicts": verdicts,
+                "identity": identity,
+                "identity_log": identity_log,
             },
         )
         _write_json(out / "findings.json", [f.model_dump() for f in findings])

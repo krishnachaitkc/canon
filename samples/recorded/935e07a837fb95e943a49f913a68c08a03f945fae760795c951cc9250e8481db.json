@@ -1,0 +1,10 @@
+{
+ "episodes": [
+  {
+   "episode": 2,
+   "label": "NONE",
+   "confidence": "high",
+   "reason": "The ROYAL GUARD speaks in the same scene as GUARD and EDMUND, so it cannot be either, and no clue identifies it as another label."
+  }
+ ]
+}

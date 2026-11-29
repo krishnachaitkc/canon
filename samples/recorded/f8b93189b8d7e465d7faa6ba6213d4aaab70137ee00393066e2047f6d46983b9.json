@@ -1,0 +1,16 @@
+{
+ "episodes": [
+  {
+   "episode": 1,
+   "label": "MARGARET",
+   "confidence": "medium",
+   "reason": "The E3 clue explicitly says the hooded figure is unmasked as Margaret, and this figure knows Edmund by name."
+  },
+  {
+   "episode": 2,
+   "label": "MARGARET",
+   "confidence": "high",
+   "reason": "The next episode's summary says the hooded figure is unmasked as Margaret, and her line about keeping the ledger matches that reveal."
+  }
+ ]
+}

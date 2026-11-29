@@ -1,0 +1,16 @@
+{
+ "episodes": [
+  {
+   "episode": 1,
+   "label": "MARGARET",
+   "confidence": "high",
+   "reason": "Episode 3 explicitly says the hooded figure is unmasked as Margaret, and Episode 1 establishes the same hooded figure watching Edmund."
+  },
+  {
+   "episode": 2,
+   "label": "MARGARET",
+   "confidence": "high",
+   "reason": "The line about keeping the ledger safe matches Episode 3's unmasking of the hooded figure as Margaret, who kept the ledger."
+  }
+ ]
+}

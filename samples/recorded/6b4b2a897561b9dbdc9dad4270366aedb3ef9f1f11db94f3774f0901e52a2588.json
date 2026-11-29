@@ -1,0 +1,10 @@
+{
+ "episodes": [
+  {
+   "episode": 2,
+   "label": "NONE",
+   "confidence": "high",
+   "reason": "The GUARD speaks in the same scene as EDMUND and ROYAL GUARD, so it cannot be either of them, and its only named reference is Lord Hartwell, who is not among the other labels."
+  }
+ ]
+}

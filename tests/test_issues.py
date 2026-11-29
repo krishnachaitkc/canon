@@ -57,8 +57,13 @@ def test_one_card_per_name_and_voice_set(recorded):
     names = [item for item in cards if item.kind == "name"]
     voices = [item for item in cards if item.kind == "voice"]
     assert {item.group_id for item in names} == {"N002.1", "N003.1", "N004.1"}
-    assert {item.group_id for item in voices} == {"S001", "S002"}
+    assert {item.group_id for item in voices} == {"S001", "S002", ""}
     assert card(cards, "voice:S001").sentence.startswith("One person under several labels")
+    # The identity judge: STRANGER is Edmund in E1 only, so only E1's lines move, after a check.
+    who = card(cards, "voice:who:STRANGER>EDMUND")
+    assert who.lane == "check"
+    assert who.title == "STRANGER in E1 → EDMUND"
+    assert {f.ep for f in who.findings} == {1}
 
 
 def test_every_card_sits_in_the_right_lane(offline, recorded):
@@ -85,7 +90,7 @@ def test_the_sample_splits_into_the_three_lanes(recorded):
 
     assert lanes == {"ready", "check", "hand"}
     assert card(cards, "time:E02.S01.time|DAY|NIGHT").lane == "check"
-    assert card(cards, "place:F0012").lane == "hand"
+    assert card(cards, "place:F0014").lane == "hand"
     assert card(cards, "format:4").lane == "hand"
     assert card(cards, "name:N003.1").lane == "ready"
 
@@ -96,7 +101,7 @@ def test_titles_and_sentences_come_from_the_data(recorded):
     lord = card(cards, "voice:S002")
     typo = card(cards, "typo:word:seizzure")
     time = card(cards, "time:E02.S01.time|DAY|NIGHT")
-    place = card(cards, "place:F0012")
+    place = card(cards, "place:F0014")
     fmt = card(cards, "format:4")
 
     assert ravens.title == "Ravenscourt, Ravensgar → Ravenscar"
@@ -177,7 +182,7 @@ def test_the_time_card_names_the_notes_and_the_caution(recorded):
 
 def test_the_place_and_format_cards_say_what_to_do(recorded):
     cards = build_cards(recorded)
-    place = card(cards, "place:F0012")
+    place = card(cards, "place:F0014")
     fmt = card(cards, "format:4")
 
     assert place.problem == (
@@ -389,7 +394,7 @@ def test_status_transitions_on_a_name_card(offline):
 
 
 def test_a_by_hand_card_has_no_ticks_and_takes_a_choice(recorded):
-    place = card(build_cards(recorded), "place:F0012")
+    place = card(build_cards(recorded), "place:F0014")
 
     assert place.fixable == ()
     assert status(place) == "Not decided"
@@ -413,7 +418,7 @@ def test_fix_these_too_ticks_exactly_the_check_lane(recorded):
     cards = build_cards(recorded)
     checked = tick(cards, tick(cards, {}, "ready"), "check")
 
-    assert len(set(checked) - set(ready_places(cards))) == 1
+    assert len(set(checked) - set(ready_places(cards))) == 3
     assert set(check_places(cards)) <= set(checked)
     assert card(cards, "time:E02.S01.time|DAY|NIGHT").fixable[0] in checked
 
@@ -424,15 +429,15 @@ def test_progress_uses_cards_and_ticked_places(recorded):
 
     assert decided_count(cards) == 0
     assert progress_text(cards) == (
-        "Ready 0 of 6 · Check first 0 of 1 · Fix by hand 0 of 4 · 0 places will be fixed"
+        "Ready 0 of 6 · Check first 0 of 2 · Fix by hand 0 of 4 · 0 places will be fixed"
     )
     assert decided_count(cards, checked) == 6
     assert progress_text(cards, checked) == (
-        "Ready 6 of 6 · Check first 0 of 1 · Fix by hand 0 of 4 · 10 places will be fixed"
+        "Ready 6 of 6 · Check first 0 of 2 · Fix by hand 0 of 4 · 10 places will be fixed"
     )
-    assert metrics(cards)["issues"] == 11
+    assert metrics(cards)["issues"] == 12
     assert metrics(cards)["episodes"] == 4
-    assert sum(metrics(cards)[key] for key in ("heard", "voice", "seen", "notes")) == 11
+    assert sum(metrics(cards)[key] for key in ("heard", "voice", "seen", "notes")) == 12
 
 
 def test_the_change_list_holds_every_ticked_place(recorded):
@@ -459,7 +464,7 @@ def test_a_changed_spelling_moves_the_change_list(recorded):
 
 def test_the_by_hand_list_holds_only_cards_marked_by_hand(recorded):
     cards = build_cards(recorded)
-    place = card(cards, "place:F0012")
+    place = card(cards, "place:F0014")
 
     assert by_hand_rows(cards, {}) == []
     rows = by_hand_rows(cards, {place.id: "by_hand", card(cards, "format:4").id: "not_a_problem"})
@@ -470,11 +475,11 @@ def test_the_by_hand_list_holds_only_cards_marked_by_hand(recorded):
 def test_the_download_summary_counts_places_episodes_and_issues(recorded):
     cards = build_cards(recorded)
     checked = tick(cards, {}, "ready")
-    hand = {card(cards, "place:F0012").id: "by_hand"}
+    hand = {card(cards, "place:F0014").id: "by_hand"}
 
     assert download_summary(cards, checked, hand) == (
         "Fixing 10 places in 3 episodes across 6 issues. "
-        "Not changed: 1 check-first and 4 by-hand issues. "
+        "Not changed: 2 check-first and 4 by-hand issues. "
         "Your original files are not changed."
     )
 

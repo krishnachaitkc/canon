@@ -230,7 +230,7 @@ def test_the_home_page_offers_the_one_click_sample():
     fix_all.click().run(timeout=180)
     assert not at.exception
     assert any(
-        "All 6 ready issues are set to be fixed (10 places). Next: look at Check first (1)."
+        "All 6 ready issues are set to be fixed (10 places). Next: look at Check first (2)."
         in item.value
         for item in at.success
     )

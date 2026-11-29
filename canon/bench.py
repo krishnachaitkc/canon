@@ -120,8 +120,8 @@ def finding_labels(finding: dict) -> set[str]:
     if " / " in where:
         return {norm(label) for label in where.split(" / ")}
     group = str(finding.get("group", ""))
-    if group.startswith("veto:"):
-        return {norm(group[len("veto:"):])}
+    if group.startswith(("veto:", "two:")):
+        return {norm(group.split(":", 1)[1])}
     return {norm(finding.get(key, "")) for key in ("found", "suggestion")} - {""}
 
 
@@ -139,10 +139,10 @@ def answer_match(row: dict, finding: dict, detector: str) -> bool:
     if detector == "speakers":
         # A speaker row is found only by a finding that links two of the row's own labels,
         # compared as whole labels: GUARD is not ROYAL GUARD. A one-label-two-people row
-        # needs a finding that says that label is two people (a veto check).
+        # needs a finding that says that label is two people (a veto or two-people check).
         linked = finding_labels(finding)
         if TWO_PEOPLE in norm(row.get("what", "")):
-            return str(finding.get("group", "")).startswith("veto:") and bool(row_labels(row) & linked)
+            return str(finding.get("group", "")).startswith(("veto:", "two:")) and bool(row_labels(row) & linked)
         return len(row_people(row) & linked) >= 2
     text = norm(" ".join(str(finding.get(key, "")) for key in ("found", "suggestion", "where", "context")))
     for term in split_terms(row.get("key_terms", "")):

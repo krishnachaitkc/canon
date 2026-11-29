@@ -7,8 +7,9 @@ FREE = ["gemini/gemini-3.5-flash-lite", "gemini/gemini-3.1-flash-lite"]
 # line before and after each spoken mention). The speakers judge does not reason: on the
 # 64-label prompt it spent 60,000 reasoning tokens over two tries without answering, and
 # without reasoning it got the main characters right. The plain-prompt baseline does not think.
-THINK_STAGES: set[str] = {"names", "spelling"}
-STAGES = ["names", "speakers", "spelling", "baseline"]
+# The identity judge reasons too: it links a role label to a character through story clues.
+THINK_STAGES: set[str] = {"names", "spelling", "identity"}
+STAGES = ["names", "speakers", "identity", "spelling", "baseline"]
 ROUTES = {stage: [PRIMARY, *FREE] for stage in STAGES}
 WORKERS = {"deepseek": 8, "openai": 8, "anthropic": 4, "gemini": 1, "fake": 1}
 

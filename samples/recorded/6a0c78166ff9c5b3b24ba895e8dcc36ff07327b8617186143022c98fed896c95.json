@@ -1,0 +1,16 @@
+{
+ "episodes": [
+  {
+   "episode": 1,
+   "label": "EDMUND",
+   "confidence": "high",
+   "reason": "The shot shows Edmund while the STRANGER speaks, and the notes identify this as Edmund Thorne's return to Ravenscar Hall."
+  },
+  {
+   "episode": 4,
+   "label": "NONE",
+   "confidence": "high",
+   "reason": "The messenger speaks in the same scene as EDMUND and MARGARET and matches no other listed label with lines in E4, so it is its own person."
+  }
+ ]
+}

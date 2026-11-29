@@ -1,0 +1,10 @@
+{
+ "episodes": [
+  {
+   "episode": 2,
+   "label": "NONE",
+   "confidence": "high",
+   "reason": "The GUARD speaks in the same gate scene as ROYAL GUARD, so they are different people, and the GUARD is only identified as obeying Lord Hartwell with no clue linking it to any other label."
+  }
+ ]
+}

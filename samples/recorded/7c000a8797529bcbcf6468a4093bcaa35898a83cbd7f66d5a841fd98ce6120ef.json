@@ -1,0 +1,10 @@
+{
+ "episodes": [
+  {
+   "episode": 2,
+   "label": "NONE",
+   "confidence": "high",
+   "reason": "The GUARD speaks in the same scene as ROYAL GUARD, so they are different people, and no clue identifies this guard as another label."
+  }
+ ]
+}

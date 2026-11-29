@@ -16,10 +16,10 @@ from pydantic import BaseModel
 
 from . import llm
 from .config import WORKERS, parse_route
-from .mentions import HEAD_NOUNS, MentionIndex, iter_texts
-from .models import Candidate, Finding, NameGroup, Show, SpeakerGroup, SpeakerStat
+from .mentions import HEAD_NOUNS, TITLES, MentionIndex, iter_texts
+from .models import Candidate, Edit, Finding, NameGroup, Show, SpeakerGroup, SpeakerStat
 from .parse import format_timestamp
-from .speakers import core_pairs
+from .speakers import core_pairs, personal_names
 
 LOG = logging.getLogger(__name__)
 PROMPTS = Path(__file__).resolve().parent / "prompts"
@@ -572,28 +572,34 @@ def _speaker_groups(
     """proposals: (labels, canonical, intentional, confidence, reason, source)."""
     groups, checks = [], []
     for labels, canonical, intentional, confidence, reason, source in proposals:
-        if source == "ai" and confidence == "low":
-            # The model is unsure: a person decides (R5).
-            first = min(labels, key=lambda l: (stats[l].episodes[0], l))
-            ep = stats[first].episodes[0]
-            checks.append(
-                Finding(
-                    detector="speakers",
-                    severity="voice",
-                    source="check",
-                    confidence="low",
-                    ep=ep,
-                    scene=0,
-                    start="00:00.00",
-                    where=" / ".join(sorted(labels)),
-                    found=f"{' and '.join(sorted(labels))} may be one character",
-                    suggestion="The model is unsure. If they are one person, give them one voice.",
-                    context=reason[:70],
-                    group="unsure:" + "+".join(sorted(labels)),
-                )
-            )
-            continue
         components, vetoed = apply_veto(labels, stats, co)
+        if source == "ai" and confidence == "low":
+            # The model is unsure: a person decides (R5). The veto still runs first (R4), so a
+            # person is never asked whether two labels that speak in one scene are one person.
+            for a, b, where in vetoed:
+                LOG.info("veto on an unsure speaker group: %s and %s both speak in %s", a, b, where)
+            for component in components:
+                if len(component) < 2:
+                    continue
+                part = sorted(component)
+                first = min(part, key=lambda l: (stats[l].episodes[0], l))
+                checks.append(
+                    Finding(
+                        detector="speakers",
+                        severity="voice",
+                        source="check",
+                        confidence="low",
+                        ep=stats[first].episodes[0],
+                        scene=0,
+                        start="00:00.00",
+                        where=" / ".join(part),
+                        found=f"{' and '.join(part)} may be one character",
+                        suggestion="The model is unsure. If they are one person, give them one voice.",
+                        context=reason[:70],
+                        group="unsure:" + "+".join(part),
+                    )
+                )
+            continue
         for component in components:
             if len(component) < 2:
                 continue
@@ -708,6 +714,459 @@ def code_speakers(stats: dict[str, SpeakerStat], show: Show) -> tuple[list[Speak
         if len(labels) >= 2
     ]
     return _speaker_groups(proposals, stats, co_speaking_scenes(show))
+
+
+# ---- D2b: who a role label is, episode by episode ----
+#
+# The speaker judge sees every label at once, with two sample lines each. That misses a role
+# label that is a named character only by the story (the maid's brother is the boy another
+# character calls her brother), and a role label that is two people in two episodes. This
+# stage asks about one role label at a time, episode by episode, with the story around it.
+# Code checks every answer, applies the co-speaking veto per episode (R4), and every result
+# is a check: a person decides.
+
+IDENTITY_MIN_LINES = 2
+IDENTITY_TRIES = 3                 # like the name judge: a verdict needs a majority of tries
+IDENTITY_EPISODES = 12
+IDENTITY_LINES = 6
+IDENTITY_NAMES = 4
+IDENTITY_MENTIONS = 2
+ROLE_MENTIONS = 3
+SUMMARY_CHARS = 400
+NONE = "NONE"
+ANOTHER = "another person"
+
+
+class _WhoOut(BaseModel):
+    episode: int | str
+    label: str = ""
+    confidence: str = "low"
+    reason: str = ""
+
+
+class IdentityOut(BaseModel):
+    episodes: list[_WhoOut] = []
+
+
+def role_labels(stats: dict[str, SpeakerStat]) -> list[str]:
+    """Labels that name a role, not a person: no identifying word is a character's name."""
+    people = personal_names(sorted(stats))
+    return sorted(
+        label
+        for label, stat in stats.items()
+        if stat.lines >= IDENTITY_MIN_LINES and not (set(stat.core) & people)
+    )
+
+
+def role_sentences(label: str, show: Show, people: set[str]) -> list[tuple[int, str]]:
+    """Sentences anywhere in the show where the label's role word (PRIEST: "priest",
+    "priestly") stands next to a character's name: where a script says who a role is."""
+    words = re.findall(r"[A-Za-z]+", re.split(r"['’]S\b", label, flags=re.IGNORECASE)[-1])
+    if not words or words[-1].lower() in TITLES:
+        return []                                 # "Lord" stands before every lord's name
+    head = re.compile(rf"\b{re.escape(words[-1].lower())}\w*", re.IGNORECASE)
+    names = [re.compile(rf"\b{re.escape(p)}\b") for p in people]
+    out = []
+    for episode in show.episodes:
+        texts = [("", episode.logline), ("", episode.continuity)] + [
+            (f"{b.speaker}: " if b.kind == "line" and b.speaker else "", b.text)
+            for b in episode.beats
+            if b.speaker != label
+        ]
+        for prefix, text in texts:
+            for sentence in re.split(r"(?<=[.!?])\s+", text or ""):
+                if head.search(sentence) and any(n.search(sentence) for n in names):
+                    out.append((episode.num, _short(prefix + sentence, 200)))
+    return out
+
+
+def _short(text: str, limit: int) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def identity_prompt(label: str, stats: dict[str, SpeakerStat], show: Show, index: MentionIndex) -> tuple[str, list[int]]:
+    """One role label, every episode it speaks in, and the story around each. Cut by code."""
+    episodes = {e.num: e for e in show.episodes}
+    neighbors = dialogue_neighbors(show)
+    keys_in_beat: dict[str, list[str]] = defaultdict(list)
+    for mention in index.mentions:
+        keys_in_beat[mention.beat_id].append(mention.key)
+    by_key = index.by_key()
+    texts = {t.beat_id: t.text for t in iter_texts(show)}
+    people = {index.display.get(p, p.title()) for p in personal_names(sorted(stats))}
+    own_words = {w.casefold() for w in re.findall(r"[A-Za-z]+", label)}
+    role_lines = role_sentences(label, show, people)
+    mention_count = {key: len(found) for key, found in by_key.items()}
+
+    lines = [prompt_text("identity"), "", f'Role label: "{label}"', "", "Other labels in the show:"]
+    for other in sorted(stats, key=lambda l: (-stats[l].lines, l)):
+        if other != label:
+            lines.append(f'  "{other}": {stats[other].lines} lines in {_ranges(stats[other].episodes)}')
+
+    asked = stats[label].episodes[:IDENTITY_EPISODES]
+    for ep in asked:
+        episode = episodes[ep]
+        lines += ["", f"Episode {ep}"]
+        if episode.logline:
+            lines.append(f"  Summary: {_short(episode.logline, SUMMARY_CHARS)}")
+        if episode.continuity:
+            lines.append(f"  Notes: {_short(episode.continuity, SUMMARY_CHARS)}")
+        following = episodes.get(ep + 1)
+        if following is not None and following.logline:
+            lines.append(f"  Next episode's summary: {_short(following.logline, SUMMARY_CHARS)}")
+
+        own = [b for b in episode.beats if b.kind == "line" and b.speaker == label]
+        with_names = [b for b in own if keys_in_beat.get(b.id)]
+        picks = with_names[: IDENTITY_LINES - 2]
+        for beat in own:
+            if len(picks) >= IDENTITY_LINES:
+                break
+            if beat not in picks:
+                picks.append(beat)
+        picks.sort(key=lambda b: (b.scene, b.start))
+        lines.append(f"  Its lines ({len(own)} in this episode):")
+        heard_keys: list[str] = []
+        for beat in picks:
+            lines.append(f"    S{beat.scene:02d} {format_timestamp(beat.start)} {_context_line(beat)}")
+            # What the camera shows while it speaks: an off-screen voice over a shot of "the
+            # matriarch" is the matriarch, whoever else is named in the scene.
+            shown = next(
+                (
+                    v
+                    for v in episode.beats
+                    if v.kind in ("shot", "action") and v.scene == beat.scene and v.start < beat.end and beat.start < v.end
+                ),
+                None,
+            )
+            if shown is not None:
+                lines.append(f"      on screen: {_short(shown.text, CONTEXT_LINE_CHARS)}")
+            before, after = neighbors.get(beat.id, (None, None))
+            if before is not None:
+                lines.append(f"      line before: {_context_line(before)}")
+            if after is not None:
+                lines.append(f"      line after: {_context_line(after)}")
+            for b in (before, beat, after):
+                if b is not None:
+                    heard_keys += keys_in_beat.get(b.id, [])
+
+        scenes = {b.scene for b in own}
+        partners = sorted(
+            {b.speaker for b in episode.beats if b.kind == "line" and b.scene in scenes and b.speaker and b.speaker != label}
+        )
+        lines.append(f"  Others speaking in its scenes: {', '.join(partners) or 'nobody'}.")
+
+        on_screen: Counter = Counter()
+        for line in own:
+            for visual in episode.beats:
+                if (
+                    visual.kind in ("shot", "action")
+                    and visual.scene == line.scene
+                    and visual.start < line.end
+                    and line.start < visual.end
+                ):
+                    on_screen.update(p for p in people if re.search(rf"\b{re.escape(p)}\b", visual.text))
+        if on_screen:
+            lines.append(
+                "  Named on screen while it speaks: "
+                + ", ".join(f"{name} x{n}" for name, n in on_screen.most_common(3))
+                + "."
+            )
+
+        # Only sentences that name someone outside its scenes help: the people it talks to are
+        # not who it is. One sentence per episode, nearest first.
+        scenes_here = {b.scene for b in own}
+        partner_words = {
+            w.casefold()
+            for b in episode.beats
+            if b.kind == "line" and b.scene in scenes_here and b.speaker and b.speaker != label
+            for w in re.findall(r"[A-Za-z]+", b.speaker)
+        }
+        outsiders = [p for p in people if p.casefold() not in partner_words]
+
+        def rarity(sentence: str) -> int:
+            # The lead is named everywhere and says little; a rarely named character says more.
+            hits = [mention_count.get(p.casefold(), 0) for p in outsiders if re.search(rf"\b{re.escape(p)}\b", sentence)]
+            return min(hits) if hits else -1
+
+        nearby, used = [], set()
+        ranked = sorted(
+            ((other, sentence, rarity(sentence)) for other, sentence in set(role_lines) if other != ep),
+            key=lambda item: (abs(item[0] - ep), item[2], item[0], item[1]),
+        )
+        for other, sentence, rare in ranked:
+            if other in used or rare < 0:
+                continue
+            nearby.append((other, sentence))
+            used.add(other)
+            if len(nearby) == ROLE_MENTIONS:
+                break
+        for other, sentence in nearby:
+            lines.append(f"  Elsewhere, its role word next to a name: E{other:02d}: {sentence}")
+
+        named = [k for k, _ in Counter(heard_keys).most_common() if k not in own_words][:IDENTITY_NAMES]
+        for key in named:
+            elsewhere = sorted(
+                (m for m in by_key.get(key, []) if m.ep != ep and m.kind in ("spoken", "shot", "action")),
+                key=lambda m: (abs(m.ep - ep), m.ep, m.start),
+            )[:IDENTITY_MENTIONS]
+            for m in elsewhere:
+                who = f" {m.speaker}" if m.kind == "spoken" and m.speaker else f" {m.kind}"
+                snippet = _window(texts.get(m.beat_id, ""), m.char_start, len(m.surface))
+                lines.append(f"  Elsewhere, {index.display.get(key, key)}: E{m.ep:02d}{who}: {snippet}")
+    return "\n".join(lines), asked
+
+
+def _check_identity(label: str, allowed: list[str], episodes: list[int]):
+    def check(out: IdentityOut) -> list[str]:
+        problems = []
+        for item in out.episodes:
+            try:
+                ep = int(str(item.episode).strip().lstrip("Ee"))
+            except ValueError:
+                problems.append(f'"{item.episode}" is not an episode number')
+                continue
+            if ep not in episodes:
+                problems.append(f"episode {ep} is not one of {episodes}")
+            value = (item.label or "").strip()
+            if value.upper() == NONE:
+                continue
+            if value.casefold() == label.casefold():
+                problems.append(f'"{value}" is the role label itself; use NONE for a person of its own')
+            elif _match(value, allowed) is None:
+                problems.append(f'"{value}" is not one of the other labels (or NONE)')
+        return problems
+
+    return check
+
+
+def judge_identity(
+    stats: dict[str, SpeakerStat], show: Show, index: MentionIndex, spec: ModelSpec
+) -> dict[str, list[dict]]:
+    """Ask, for each role label, who it is in each episode. Returns label -> verdicts."""
+    roles = role_labels(stats)
+    allowed = sorted(stats)
+    prompts = {label: identity_prompt(label, stats, show, index) for label in roles}
+
+    def one(job: tuple[str, int]):
+        label, attempt = job
+        prompt, asked = prompts[label]
+        if attempt > 1:
+            prompt += f"\n\n(Independent check {attempt} of {IDENTITY_TRIES}.)"
+        others = [l for l in allowed if l != label]
+        try:
+            out = ask("identity", prompt, IdentityOut, spec, _check_identity(label, others, asked))
+        except llm.LLMFailed as exc:
+            LOG.warning("identity %s try %d failed: %s", label, attempt, exc)
+            if exc.kind in FATAL_KINDS:
+                raise
+            return None
+        verdicts = {}
+        for item in out.episodes:
+            ep = int(str(item.episode).strip().lstrip("Ee"))
+            value = (item.label or "").strip()
+            verdicts[ep] = {
+                "label": label,
+                "episode": ep,
+                "is": NONE if value.upper() == NONE else _match(value, others),
+                "confidence": _norm(item.confidence, CONFIDENCE, "low"),
+                "reason": (item.reason or "").strip(),
+            }
+        return verdicts
+
+    jobs = [(label, attempt) for label in roles for attempt in range(1, IDENTITY_TRIES + 1)]
+    answers = llm.run_many("identity", jobs, one, spec.workers())
+    out = {}
+    for label in roles:
+        tries = [answers[(label, a)] for a in range(1, IDENTITY_TRIES + 1) if answers.get((label, a))]
+        voted = identity_majority(label, tries, prompts[label][1])
+        if voted:
+            out[label] = voted
+    return out
+
+
+def identity_majority(label: str, tries: list[dict[int, dict]], episodes: list[int]) -> list[dict]:
+    """One verdict per episode that a majority of all tries agree on (R3, like the name judge).
+
+    The answer is the one most tries gave; it counts only when more than half of IDENTITY_TRIES
+    gave it. Its confidence is the lowest among those tries. A split is reported as unknown.
+    """
+    need = IDENTITY_TRIES // 2 + 1
+    verdicts = []
+    for ep in episodes:
+        answers = [t[ep] for t in tries if ep in t and t[ep]["is"] is not None]
+        if not answers:
+            continue
+        top, count = Counter(a["is"] for a in answers).most_common(1)[0]
+        agreeing = [a for a in answers if a["is"] == top]
+        if count < need:
+            verdicts.append(
+                {
+                    "label": label,
+                    "episode": ep,
+                    "is": None,
+                    "confidence": "low",
+                    "reason": "tries disagree: " + ", ".join(sorted({str(a["is"]) for a in answers})),
+                    "votes": f"{count} of {IDENTITY_TRIES}",
+                }
+            )
+            continue
+        verdicts.append(
+            {
+                "label": label,
+                "episode": ep,
+                "is": top,
+                "confidence": min((a["confidence"] for a in agreeing), key=RANK.get),
+                "reason": agreeing[0]["reason"],
+                "votes": f"{count} of {IDENTITY_TRIES}",
+            }
+        )
+    return verdicts
+
+
+def identity_findings(
+    verdicts: dict[str, list[dict]],
+    stats: dict[str, SpeakerStat],
+    show: Show,
+    groups: list[SpeakerGroup],
+) -> tuple[list[Finding], set[tuple[str, str]], list[str]]:
+    """Turn verdicts into checks. Returns (findings, (beat id, group id) rows to drop, log).
+
+    - A role label that is a named character in one episode: relabel its lines there (check).
+    - A role label that is two people across episodes: one "two people" check.
+    - When that contradicts a whole-show speaker group (the label is someone else in one
+      episode), that episode's relabel rows from the group are dropped: approving them would
+      give one person another's voice.
+    Only medium and high answers count; low answers are logged and left alone.
+    """
+    group_of = {label: group for group in groups for label in group.labels}
+    scenes_of = {label: set(stat.scenes) for label, stat in stats.items()}
+    lines_of: dict[tuple[str, int], list] = defaultdict(list)
+    for episode in show.episodes:
+        for beat in episode.beats:
+            if beat.kind == "line" and beat.speaker:
+                lines_of[(beat.speaker, beat.ep)].append(beat)
+    people = personal_names(sorted(stats))
+
+    def named(label: str) -> bool:
+        return bool(set(stats[label].core) & people) if label in stats else False
+
+    def canonical(label: str) -> str:
+        group = group_of.get(label)
+        return group.canonical if group is not None and not group.intentional else label
+
+    def co_speak(label: str, other: str, ep: int) -> bool:
+        family = (set(group_of[other].labels) if other in group_of else {other}) - {label}
+        mine ={s for s in scenes_of.get(label, set()) if s.startswith(f"E{ep:02d}S")}
+        return any(mine & scenes_of.get(f, set()) for f in family)
+
+    findings: list[Finding] = []
+    drop: set[tuple[str, str]] = set()
+    log: list[str] = []
+    for label in sorted(verdicts):
+        own_group = group_of.get(label)
+        who_by_ep: dict[int, str] = {}
+        for verdict in sorted(verdicts[label], key=lambda v: v["episode"]):
+            ep, target, confidence = verdict["episode"], verdict["is"], verdict["confidence"]
+            if (
+                confidence == "low"
+                and target not in (None, NONE)
+                and own_group is not None
+                and not own_group.intentional
+                and target not in own_group.labels
+                and not co_speak(label, target, ep)
+            ):
+                # Even an unsure answer that names someone else is reason not to rename this
+                # episode's lines with the whole-show group: a person decides (failure 1).
+                who_by_ep[ep] = f"{canonical(target)} (unsure)"
+                for beat in lines_of[(label, ep)]:
+                    drop.add((beat.id, own_group.id))
+                log.append(f"{label} E{ep}: {target} (low), taken out of {own_group.id} for a person to decide")
+                continue
+            if (
+                confidence == "low"
+                and target not in (None, NONE)
+                and not (own_group is not None and target in own_group.labels)
+                and not co_speak(label, target, ep)
+            ):
+                # Unsure, like an unsure speaker merge (R5): shown to a person, never applied.
+                who_by_ep[ep] = f"{canonical(target)} (unsure)"
+                findings.append(_who_row(label, canonical(target), ep, lines_of[(label, ep)][0], verdict, edit=False))
+                continue
+            if confidence not in ("high", "medium") or target is None:
+                log.append(f"{label} E{ep}: {target} ({confidence}), not used")
+                continue
+            if target == NONE:
+                who_by_ep[ep] = ANOTHER
+                continue
+            if co_speak(label, target, ep):
+                log.append(f"{label} E{ep}: {target} vetoed, they speak in one scene")
+                who_by_ep[ep] = ANOTHER
+                continue
+            person = canonical(target)
+            who_by_ep[ep] = person
+            if own_group is not None and target in own_group.labels:
+                continue                                  # the speaker judge already agrees
+            if own_group is not None and own_group.intentional:
+                # A disguise: the label stays; casting only needs to know it is the same voice.
+                findings.append(_who_row(label, person, ep, lines_of[(label, ep)][0], verdict, edit=False))
+                continue
+            if named(label) or (not named(target) and stats[target].lines < stats[label].lines):
+                # Two role labels: the smaller one is renamed by its own verdicts, not this one.
+                # Note the link only when the other label's verdicts do not already make it.
+                if not any(v["is"] == label for v in verdicts.get(target, [])):
+                    findings.append(_who_row(label, person, ep, lines_of[(label, ep)][0], verdict, edit=False))
+                continue
+            for beat in sorted(lines_of[(label, ep)], key=lambda b: (b.scene, b.start)):
+                findings.append(_who_row(label, person, ep, beat, verdict, edit=True))
+                if own_group is not None:
+                    drop.add((beat.id, own_group.id))
+        people_here = {who.removesuffix(" (unsure)") for who in who_by_ep.values()}
+        if own_group is not None and own_group.intentional:
+            people_here = set()                           # one person in disguise, by design
+        if len(people_here) >= 2:
+            first_ep = min(who_by_ep)
+            parts = []
+            base = {e: x.removesuffix(" (unsure)") for e, x in who_by_ep.items()}
+            for who in sorted(people_here, key=lambda w: min(e for e, x in base.items() if x == w)):
+                eps = sorted(e for e, x in base.items() if x == who)
+                unsure = all(who_by_ep[e].endswith(" (unsure)") for e in eps)
+                parts.append(f"{who}{' (unsure)' if unsure else ''} in {_ranges(eps)}")
+            findings.append(
+                Finding(
+                    detector="speakers",
+                    severity="voice",
+                    source="check",
+                    confidence="medium",
+                    ep=first_ep,
+                    scene=0,
+                    start="00:00.00",
+                    where=label,
+                    found=f"{label} may be two people: {'; '.join(parts)}",
+                    suggestion=f"If so, give each person in {label} their own label and voice.",
+                    context=_short(" / ".join(v["reason"] for v in verdicts[label] if v["reason"]), 70),
+                    group=f"two:{label}",
+                )
+            )
+    return findings, drop, log
+
+
+def _who_row(label: str, person: str, ep: int, beat, verdict: dict, edit: bool) -> Finding:
+    return Finding(
+        detector="speakers",
+        severity="voice",
+        source="check",
+        confidence=verdict["confidence"],
+        ep=ep,
+        scene=beat.scene,
+        start=format_timestamp(beat.start),
+        where=beat.id,
+        found=label,
+        suggestion=person,
+        context=_short(verdict["reason"], 70),
+        group=f"who:{label}>{person}",
+        edit=Edit(at=f"{beat.id}.label", old=label, new=person) if edit else None,
+    )
 
 
 # ---- D4: spelling ----

@@ -346,6 +346,34 @@ def _voice_card(key: str, findings: list, groups: dict, stats: dict) -> Card:
                 f"{word(len(labels))} people."
             )
             why = f"'{group.canonical}' is the label used most."
+    elif spot.startswith("who:"):
+        role, _, person = spot[len("who:"):].partition(">")
+        count = len(findings)
+        eps = ", ".join(f"E{e}" for e in episodes)
+        title = f"{role} in {eps} → {person}"
+        if fixable:
+            sentence = (
+                f"The story shows {role} in {eps} is {person}. Relabel its "
+                f"{count} {'line' if count == 1 else 'lines'} there so {person} keeps one voice."
+            )
+            problem = f"{role} speaks for {person} in {eps}, so {person} would get a second voice."
+            why = "Check the clue below. If it is right, use one label; if not, leave it."
+        elif all(f.confidence == "low" for f in findings):
+            sentence = f"The AI thinks {role} in {eps} may be {person}, but it is not sure. You decide."
+            problem = f"{role} in {eps} may be {person}. If so, {person} would get a second voice."
+            why = "Read the clue below. If it is right, give the lines one label."
+        else:
+            sentence = f"The story shows {role} in {eps} is {person}. Use the same voice; the label can stay."
+            problem = f"{role} and {person} look like one person in {eps}."
+            why = "Nothing to rename. Cast one voice if the clue below is right."
+        options, default, reason = (role, person), person, safe_text(first.context)
+    elif spot.startswith("two:"):
+        label = spot[len("two:"):]
+        title = f"{label}: two people?"
+        sentence = safe_text(first.found).rstrip(".") + "."
+        problem = f"One label, {label}, seems to cover two different people, so they would share a voice."
+        why = "If so, give each person their own label."
+        options, default, reason = (), "", safe_text(first.context)
     elif spot.startswith("unsure:"):
         labels = [part for part in spot[len("unsure:"):].split("+") if part]
         title = f"{' or '.join(labels)}?"

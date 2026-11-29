@@ -62,4 +62,14 @@ Canon shows the cause in plain words, a short "What to do next" list, and the pr
 - **HTTP 429 / quota** means the free allowance is used up; wait for the reset, switch models, or run **Code only**.
 - A key pasted for **DeepSeek** normally starts with `sk-`; a **Gemini** key starts with `AQ.` (new) or `AIza` (older). If your key is from another provider, choose **Custom** and enter that provider's base URL.
 
+## Changes after submission
+
+The audit of the submitted run (`failures.md` in the raw outputs) listed three failures. All three are fixed on the `post-submission-fixes` branch, and a new step closes most of the speaker-label misses:
+
+- **Who is a role label?** A new judge asks, one role label at a time (MAID, HIGH PRIEST, THE STRANGER), who it is in each episode, using the story around it: the episode summaries, its lines with the lines around them, what the camera shows while it speaks, and other sentences that put its role word next to a character's name. Three tries, majority vote; the co-speaking veto applies per episode. Results are checks for a person, never one-click fixes. This also finds one label used for two people, and takes an episode out of a whole-show merge when the story says it is someone else.
+- **Unsure merges now pass the veto.** A person is never asked whether two labels that speak in one scene are one character.
+- **A day/night flip is a rule only when the place carries over.** Across a change of room, or when the notes name the time ("the quiet evening"), it is a check: time may really have passed.
+
+On the input pack, scored with the same answer key and matcher: recall 17/24 → 20–21/24 across runs, with no known-wrong fix left in the one-click lane (2 before). The seeded benchmark is unchanged or better (87/94/94%, was 87/90/94%). The identity step adds about 100 small model calls and a few minutes to a 50-episode run.
+
 Kuku's script pack is not in this repository. `samples/ravenscar` is an original four-episode show written for testing.

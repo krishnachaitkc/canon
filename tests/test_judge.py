@@ -214,3 +214,185 @@ def test_a_group_every_try_agrees_on_keeps_its_confidence():
     out = judge.majority(tries, ["Thorne", "Thorn"])
 
     assert out.groups[0].confidence == "high" and out.groups[0].canonical == "Thorne"
+
+
+# ---- the veto also guards unsure merges (failure 3) ----
+
+def test_an_unsure_merge_of_co_speaking_labels_asks_nobody(sample):
+    _, _, stats, co = sample
+
+    # GUARD and ROYAL GUARD speak in E2 S1: code knows they are two people, so a person is
+    # never asked whether they are one.
+    groups, checks = judge._speaker_groups(
+        [(["GUARD", "ROYAL GUARD"], "GUARD", False, "low", "both guard the gate", "ai")], stats, co
+    )
+
+    assert groups == [] and checks == []
+
+
+def test_an_unsure_merge_keeps_only_the_part_the_veto_allows(sample):
+    _, _, stats, co = sample
+
+    groups, checks = judge._speaker_groups(
+        [(["GUARD", "ROYAL GUARD", "STRANGER"], "GUARD", False, "low", "all serve the Crown", "ai")],
+        stats,
+        co,
+    )
+
+    assert groups == []
+    assert [c.where for c in checks] == ["GUARD / STRANGER"] or [c.where for c in checks] == ["ROYAL GUARD / STRANGER"]
+    assert not any("GUARD / ROYAL GUARD" in c.where for c in checks)
+
+
+# ---- who a role label is, episode by episode ----
+
+def test_role_labels_are_the_labels_without_a_name(sample):
+    _, _, stats, _ = sample
+
+    assert judge.role_labels(stats) == ["GUARD", "HOODED FIGURE", "ROYAL GUARD", "STRANGER"]
+
+
+def test_the_identity_prompt_gives_the_story_around_each_episode(sample):
+    show, index, stats, _ = sample
+
+    prompt, asked = judge.identity_prompt("STRANGER", stats, show, index)
+
+    assert asked == [1, 4]
+    assert '"EDMUND"' in prompt and '"STRANGER": ' not in prompt     # never offered itself
+    assert "Episode 1" in prompt and "Episode 4" in prompt
+    assert "Next episode's summary:" in prompt
+    assert "Named on screen while it speaks: Edmund" in prompt
+
+
+def test_an_identity_answer_must_name_a_real_label():
+    check = judge._check_identity("MAID", ["EDMUND", "MARGARET"], [1, 4])
+
+    good = judge.IdentityOut(episodes=[{"episode": 1, "label": "edmund"}, {"episode": 4, "label": "NONE"}])
+    bad = judge.IdentityOut(episodes=[{"episode": 2, "label": "Margret"}, {"episode": 1, "label": "MAID"}])
+
+    assert check(good) == []
+    problems = check(bad)
+    assert any("episode 2" in p for p in problems)
+    assert any('"Margret"' in p for p in problems)
+    assert any("role label itself" in p for p in problems)
+
+
+def _verdict(label, ep, target, confidence="high", reason="the camera names him"):
+    return {"label": label, "episode": ep, "is": target, "confidence": confidence, "reason": reason}
+
+
+def test_a_role_label_that_is_a_named_character_is_relabelled_in_that_episode_only(sample):
+    show, _, stats, _ = sample
+    verdicts = {"STRANGER": [_verdict("STRANGER", 1, "EDMUND"), _verdict("STRANGER", 4, "NONE", "low")]}
+
+    findings, drop, log = judge.identity_findings(verdicts, stats, show, [])
+
+    assert findings and all(f.source == "check" and f.ep == 1 for f in findings)
+    assert {(f.found, f.suggestion) for f in findings} == {("STRANGER", "EDMUND")}
+    assert all(f.edit and f.edit.at.endswith(".label") and f.edit.new == "EDMUND" for f in findings)
+    assert {f.group for f in findings} == {"who:STRANGER>EDMUND"}
+    assert drop == set()
+    assert log == ["STRANGER E4: NONE (low), not used"]
+
+
+def test_a_role_label_that_is_two_people_raises_one_check(sample):
+    show, _, stats, _ = sample
+    verdicts = {"STRANGER": [_verdict("STRANGER", 1, "EDMUND"), _verdict("STRANGER", 4, "NONE", "medium")]}
+
+    findings, _, _ = judge.identity_findings(verdicts, stats, show, [])
+
+    two = [f for f in findings if f.group == "two:STRANGER"]
+    assert len(two) == 1
+    assert two[0].found == "STRANGER may be two people: EDMUND in E1; another person in E4"
+
+
+def test_the_veto_overrules_an_identity_answer_per_episode(sample):
+    show, _, stats, _ = sample
+    # E4: STRANGER speaks in one scene with EDMUND, so it cannot be Edmund there.
+    verdicts = {"STRANGER": [_verdict("STRANGER", 4, "EDMUND")]}
+
+    findings, _, log = judge.identity_findings(verdicts, stats, show, [])
+
+    assert findings == []
+    assert log == ["STRANGER E4: EDMUND vetoed, they speak in one scene"]
+
+
+def test_an_identity_answer_that_contradicts_a_group_drops_that_episode_from_the_group(sample):
+    show, _, stats, _ = sample
+    group = judge.SpeakerGroup(
+        id="S009", labels=["STRANGER", "LORD EDMUND"], canonical="LORD EDMUND", confidence="high", source="ai"
+    )
+    # The group says STRANGER is Lord Edmund for the whole show; the story says E1's stranger
+    # is a different label (a stand-in here: MARGARET never speaks with STRANGER in E1).
+    verdicts = {"STRANGER": [_verdict("STRANGER", 1, "MARGARET"), _verdict("STRANGER", 4, "LORD EDMUND")]}
+
+    findings, drop, _ = judge.identity_findings(verdicts, stats, show, [group])
+
+    e1 = {b.id for e in show.episodes for b in e.beats if b.speaker == "STRANGER" and b.ep == 1}
+    assert drop == {(beat, "S009") for beat in e1}
+    assert {f.suggestion for f in findings if f.group.startswith("who:")} == {"MARGARET"}
+    assert any(f.group == "two:STRANGER" for f in findings)
+
+
+def test_a_disguise_keeps_its_label(sample):
+    show, _, stats, _ = sample
+    group = judge.SpeakerGroup(
+        id="S001", labels=["HOODED FIGURE", "MARGARET"], canonical="MARGARET",
+        intentional=True, confidence="high", source="ai",
+    )
+    verdicts = {"HOODED FIGURE": [_verdict("HOODED FIGURE", 1, "MARGARET"), _verdict("HOODED FIGURE", 2, "MARGARET")]}
+
+    findings, drop, log = judge.identity_findings(verdicts, stats, show, [group])
+
+    assert findings == [] and drop == set() and log == []
+
+
+def test_role_sentences_find_the_role_word_next_to_a_name(sample):
+    show, _, _, _ = sample
+
+    found = judge.role_sentences("HOODED FIGURE", show, {"Margaret", "Edmund"})
+
+    assert any(ep == 3 and "Margaret" in sentence for ep, sentence in found)
+    assert all(not sentence.startswith("HOODED FIGURE:") for _, sentence in found)   # never its own lines
+
+
+def test_a_title_is_not_a_role_word(sample):
+    show, _, _, _ = sample
+
+    # "Lord" stands before every lord's name, so it says nothing about who LORD is.
+    assert judge.role_sentences("LORD", show, {"Margaret", "Edmund"}) == []
+
+
+def _who_try(answers):
+    return {ep: {"label": "MAID", "episode": ep, "is": who, "confidence": conf, "reason": f"{who} clue"}
+            for ep, (who, conf) in answers.items()}
+
+
+def test_an_identity_verdict_needs_a_majority_of_tries():
+    tries = [
+        _who_try({3: ("MARGARET", "high"), 9: ("NONE", "high")}),
+        _who_try({3: ("MARGARET", "medium"), 9: ("EDMUND", "high")}),
+        _who_try({3: ("NONE", "high"), 9: ("MARGARET", "low")}),
+    ]
+
+    verdicts = {v["episode"]: v for v in judge.identity_majority("MAID", tries, [3, 9])}
+
+    assert verdicts[3]["is"] == "MARGARET" and verdicts[3]["confidence"] == "medium"   # lowest of the 2
+    assert verdicts[3]["votes"] == "2 of 3"
+    assert verdicts[9]["is"] is None and verdicts[9]["confidence"] == "low"           # a 3-way split
+
+
+def test_a_failed_try_still_counts_against_the_majority():
+    # Two of three tries failed: one answer is not a majority of three.
+    verdicts = judge.identity_majority("MAID", [_who_try({3: ("MARGARET", "high")})], [3])
+
+    assert verdicts[0]["is"] is None
+
+
+def test_one_person_unsure_in_one_episode_is_not_two_people(sample):
+    show, _, stats, _ = sample
+    verdicts = {"STRANGER": [_verdict("STRANGER", 1, "MARGARET", "low"), _verdict("STRANGER", 4, "MARGARET", "low")]}
+
+    findings, _, _ = judge.identity_findings(verdicts, stats, show, [])
+
+    assert not any(f.group.startswith("two:") for f in findings)
