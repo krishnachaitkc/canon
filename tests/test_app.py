@@ -451,6 +451,7 @@ def test_my_ai_key_connects_and_the_review_says_what_the_ai_changed(monkeypatch)
         )
 
     monkeypatch.setattr(connect_module, "connect", fake_connect)
+    monkeypatch.setattr("canon.__main__.check_model", lambda *a, **k: (True, "OK in 0.1s"))
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
     at.radio(key="model_choice").set_value("My AI key").run()
@@ -463,6 +464,7 @@ def test_my_ai_key_connects_and_the_review_says_what_the_ai_changed(monkeypatch)
     assert seen["probe"] is True
     state = at.session_state["canon_run"]
     assert state["checker"] == "recorded via DeepSeek"
+    assert state["label"] == "Sample show"
     assert state["manifest"]["model"][0] == "fake/recorded"
     info = " ".join(item.value for item in at.info)
     assert "**What the AI changed:**" in info
@@ -500,3 +502,31 @@ def test_ai_changes_counts_kept_apart_cleared_confirmed_and_unsure():
         "confirmed 2 fixes, now one click in Ready to fix",
         "was unsure about 1, left in Check first for you",
     ]
+
+
+def test_a_failed_connection_clears_old_results_instead_of_showing_them(monkeypatch):
+    from canon import connect as connect_module
+
+    monkeypatch.setattr(
+        connect_module,
+        "connect",
+        lambda text, probe=True, get=None: connect_module.Connection(
+            False, "DeepSeek did not accept this key (the key was not accepted).", tried=[("DeepSeek", False)]
+        ),
+    )
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="model_choice").set_value("No AI")
+    at.button(key="run_button").click().run()
+    assert at.session_state["canon_run"]
+
+    at.radio(key="model_choice").set_value("My AI key").run()
+    at.text_input(key="api_key").set_value("sk-wrong")
+    at.button(key="run_button").click().run()
+
+    assert not at.exception
+    assert at.session_state["canon_run"] is None
+    shown = " ".join(error.value for error in at.error)
+    assert "Canon could not connect to your AI" in shown
+    assert "DeepSeek did not accept" in shown
+    assert not any(value.startswith("Ready to fix") for value in (item.value for item in at.subheader))

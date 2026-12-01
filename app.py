@@ -723,7 +723,13 @@ def _start_run(
     problem = None
     started = time.time()
     try:
-        with st.status("Checking the script...", expanded=True) as box:
+        status_label = (
+            "Checking the script (no AI)..."
+            if model_choice == "No AI"
+            else f"Checking the script with {checker or model_choice}..."
+        )
+        with st.status(status_label, expanded=True) as box:
+            st.caption("Please don't click anything until it finishes: a click restarts the page and stops the check.")
             line = st.empty()
             bar = st.progress(0.0)
 
@@ -816,9 +822,14 @@ def _connect(key: str, extra: str, probe: bool, test: bool = True) -> dict | Non
     """Recognise the key, pick a model and (by default) make one tiny test call."""
     from canon.connect import connect
 
+    previous = _connection(key, extra)
     st.session_state["canon_conn"] = None
     with st.spinner("Recognising the key..."):
         found = connect(f"{key.strip()}\n{extra.strip()}", probe=probe)
+    if found.ok and previous and previous.get("model") and previous["model"] != found.model:
+        found.model = previous["model"]
+        if found.model not in found.models:
+            found.models = [found.model, *found.models]
     conn = {
         "fingerprint": _conn_fingerprint(key, extra),
         "ok": found.ok,
@@ -854,6 +865,27 @@ def _connect(key: str, extra: str, probe: bool, test: bool = True) -> dict | Non
             )
     st.session_state["canon_conn"] = conn
     return conn
+
+
+def _connect_error(conn: dict | None) -> ErrorInfo:
+    """A failed connection as a full-page error, so old results are never mistaken for new ones."""
+    if not conn:
+        return ErrorInfo(
+            "No API key",
+            "Paste an API key first.",
+            ("Paste the key in the sidebar under My AI key, then press Check script.",),
+        )
+    tried = f" Tried: {conn['tried']}." if conn.get("tried") else ""
+    return ErrorInfo(
+        "Canon could not connect to your AI",
+        conn.get("message", "") + tried,
+        (
+            "Check the key was pasted whole, with no spaces.",
+            "For a company gateway, paste its URL or code example under 'Given a URL or code example?'.",
+            "Or choose No AI to check without a model.",
+        ),
+        conn.get("test", ""),
+    )
 
 
 def _connection_panel(key: str, extra: str) -> None:
@@ -971,15 +1003,19 @@ def _sidebar() -> None:
             checker = model_choice
             go = True
             if model_choice == "My AI key":
-                conn = _connection(api_key, extra) or _connect(api_key, extra, probe, test=False)
-                if conn and conn.get("model") and conn.get("kind"):
+                # No Connect pressed (or it failed): connect now, with the tiny test call, so a
+                # bad key stops here in a second instead of part-way through a long run.
+                conn = _connection(api_key, extra)
+                if not (conn and conn.get("ok")):
+                    conn = _connect(api_key, extra, probe) if (api_key.strip() or extra.strip()) else None
+                if conn and conn.get("ok") and conn.get("model") and conn.get("kind"):
                     custom_route = f"{conn['kind']}/{conn['model']}"
                     custom_base = conn.get("base_url") or ""
                     api_key = conn.get("key") or api_key
                     checker = f"{conn['model']} via {conn['label']}"
                 else:
                     go = False
-                    st.error((conn or {}).get("message") or "Paste an API key first.")
+                    _fail(_connect_error(conn))
             if go:
                 _start_run(
                     input_mode, uploads, model_choice, custom_route, custom_base, api_key,
