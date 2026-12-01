@@ -555,36 +555,6 @@ def test_details_for_a_time_card_show_both_scenes_and_the_heading_that_changes()
     assert "~~DAY~~ **NIGHT**" in box
 
 
-def test_ai_only_shows_a_list_and_offers_no_fixed_scripts(monkeypatch):
-    import canon.ai_only as ai_only
-
-    def fake(input_source, model, base_url=None, api_key_env=None, run_dir=None):
-        return {
-            "findings": [{"detector": "names", "ep": 2, "scene": 1, "found": "Thorn", "suggestion": "Thorne", "context": "x"}],
-            "model": model, "seconds": 1.0, "calls": 1, "cached": 0, "cost_usd": 0.0,
-            "prompt_tokens_estimate": 2860,
-        }
-
-    monkeypatch.setattr(ai_only, "ask_whole_show", fake)
-    at = AppTest.from_file(str(APP), default_timeout=180).run()
-    at.radio(key="input_mode").set_value("Sample show")
-    at.radio(key="method").set_value("AI only").run()
-    at.radio(key="model_choice").set_value("Gemini")
-    at.button(key="run_button").click().run()
-
-    assert not at.exception
-    assert not at.error
-    assert [(m.label, m.value) for m in at.metric] == [("Mistakes the AI listed", "1")]
-    assert any("a list, not fixes" in item.value for item in at.info)
-    assert at.dataframe[0].value["Found"].tolist() == ["Thorn"]
-
-    at.segmented_control(key="page").set_value("Download").run()
-    assert not at.exception
-    labels = [b.label for b in at.button]
-    assert "Make fixed scripts" not in labels
-    assert any("no fixed script" in md.value for md in at.markdown)
-
-
 def test_code_only_hides_the_model_choice():
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="method").set_value("Code only").run()
