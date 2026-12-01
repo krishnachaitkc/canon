@@ -646,7 +646,10 @@ def _speaker_groups(
 def judge_speakers(
     stats: dict[str, SpeakerStat], show: Show, spec: ModelSpec
 ) -> tuple[list[SpeakerGroup], list[Finding]]:
-    out = ask("speakers", speaker_prompt(stats), SpeakersOut, spec, _check_speakers(sorted(stats)))
+    out = llm.run_one(
+        "speakers",
+        lambda: ask("speakers", speaker_prompt(stats), SpeakersOut, spec, _check_speakers(sorted(stats))),
+    )
     _normalize_speakers(out, sorted(stats))
     return _speaker_groups(merge_overlaps(out.characters), stats, co_speaking_scenes(show))
 
@@ -786,7 +789,7 @@ def judge_spelling(
     if not findings:
         return [], []
     prompt, words = spelling_prompt(findings, show)
-    out = ask("spelling", prompt, SpellingOut, spec, _check_spelling(words))
+    out = llm.run_one("spelling", lambda: ask("spelling", prompt, SpellingOut, spec, _check_spelling(words)))
     for item in out.words:
         item.word = _match(item.word, words)
         item.verdict = item.verdict.strip().lower()

@@ -6,7 +6,7 @@ import re
 import tempfile
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 import json_repair
@@ -997,19 +997,34 @@ def generate(
     )
 
 
+HEARTBEAT = 2.0  # seconds between progress reports while the model is still thinking
+
+
 def run_many(stage: str, items: list, fn, workers: int) -> dict:
+    """Run fn over items in parallel. Progress is reported on every answer and, while
+    waiting, every HEARTBEAT seconds, so a long reasoning call never looks frozen."""
     results = {}
     total, done = len(items), 0
     _report(stage, 0, total)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         futures = {pool.submit(fn, item): item for item in items}
+        pending = set(futures)
         try:
-            for future in as_completed(futures):
-                results[futures[future]] = future.result()
-                done += 1
-                _report(stage, done, total)
+            while pending:
+                finished, pending = wait(pending, timeout=HEARTBEAT, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    results[futures[future]] = future.result()
+                    done += 1
+                    _report(stage, done, total)
+                if not finished:
+                    _report(stage, done, total)  # heartbeat: still waiting
         except BaseException:
             for future in futures:
                 future.cancel()
             raise
     return results
+
+
+def run_one(stage: str, fn):
+    """One model call, with the same heartbeat as run_many."""
+    return run_many(stage, [0], lambda _: fn(), 1)[0]

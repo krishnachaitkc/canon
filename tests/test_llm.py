@@ -545,3 +545,21 @@ def test_a_gateway_error_names_the_gateway_not_openai(monkeypatch):
         llm.generate("names", "p", Out, models=[OPENAI], base_url="https://gw.kuku.test/v1")
 
     assert "gw.kuku.test" in str(caught.value) and "OpenAI" not in str(caught.value)
+
+
+def test_run_many_keeps_reporting_while_a_slow_answer_is_pending(monkeypatch):
+    import time as _time
+
+    from canon import llm as L
+
+    monkeypatch.setattr(L, "HEARTBEAT", 0.05)
+    seen = []
+    L.set_progress(lambda stage, done, total: seen.append((stage, done, total)))
+    try:
+        out = L.run_many("names", [1], lambda item: (_time.sleep(0.3), item * 2)[1], 1)
+    finally:
+        L.set_progress(None)
+    assert out == {1: 2}
+    waiting = [row for row in seen if row == ("names", 0, 1)]
+    assert len(waiting) >= 3  # the first report plus heartbeats while the call runs
+    assert seen[-1] == ("names", 1, 1)

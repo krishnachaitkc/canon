@@ -72,6 +72,11 @@ HOME_LINE = (
     "Canon finds script mistakes that AI voice and video would turn into errors viewers "
     "hear and see. Run it before you generate."
 )
+STAGE_WORDS = {
+    "names": "AI is checking names",
+    "speakers": "AI is checking speaker labels",
+    "spelling": "AI is checking spoken spelling",
+}
 SLOW_MODEL_NOTE = (
     "A reasoning model can take several minutes on a full show. Each finished call is cached, "
     "so a stopped run resumes where it left off."
@@ -719,15 +724,29 @@ def _start_run(
             line = st.empty()
             bar = st.progress(0.0)
 
+            last = {"key": None, "since": time.time()}
+
             def elapsed() -> str:
-                return f"{int(time.time() - started)}s"
+                seconds = int(time.time() - started)
+                return f"{seconds // 60}m {seconds % 60:02d}s" if seconds >= 60 else f"{seconds}s"
 
             def progress(stage: str, done: int, total: int) -> None:
+                # Called on every answer and every 2 seconds while waiting, so the clock moves.
+                key = (stage, done, total)
+                if key != last["key"]:
+                    last["key"], last["since"] = key, time.time()
+                quiet = time.time() - last["since"]
                 if total:
                     bar.progress(min(1.0, done / total))
-                    line.write(f"**{stage}** · {done} of {total} done · {elapsed()}")
+                    text = f"**{STAGE_WORDS.get(stage, stage)}** · {done} of {total} done · {elapsed()}"
                 else:
-                    line.write(f"**{stage}...** · {elapsed()}")
+                    text = f"**{stage}...** · {elapsed()}"
+                if total and done < total and quiet >= 30:
+                    text += (
+                        "  \nStill working: the AI is thinking on a hard question. "
+                        "This can take up to 3 minutes."
+                    )
+                line.markdown(text)
 
             _set_progress(progress)
             try:
