@@ -25,6 +25,8 @@ from typing import Any, Sequence
 import streamlit as st
 
 from canon import llm
+
+llm.READ_CACHE = False  # every check in the app is a real AI run, never replayed answers
 from canon.config import parse_route
 from canon.errors import ErrorInfo, describe
 from canon.issues import (
@@ -60,7 +62,7 @@ PAGES = ["Home", "Review", "Download"]
 METHODS = ["Code only", "Code + AI"]
 METHOD_CAPTIONS = [
     "Instant · free · sends nothing",
-    "Best · code finds, AI judges, code double-checks",
+    "Code finds, AI judges",
 ]
 MODEL_CHOICES = ["Gemini", "My AI key"]
 MODEL_ALIASES = {
@@ -83,8 +85,7 @@ STAGE_WORDS = {
     "spelling": "AI is checking spoken spelling",
 }
 SLOW_MODEL_NOTE = (
-    "A reasoning model can take several minutes on a full show. Each finished call is cached, "
-    "so a stopped run resumes where it left off."
+    "A reasoning model can take a few minutes on a full show. Every check asks the AI fresh."
 )
 KEY_HELP = {
     "No AI": "No key is used, and nothing leaves this machine.",
@@ -805,7 +806,7 @@ def _start_run(
             manifest.get("error") or "The run stopped before it finished.",
             tuple(
                 manifest.get("error_hints")
-                or ("Run Canon again. Finished model calls are cached, so a retry skips them.",)
+                or ("Press Check script to try again.",)
             ),
             manifest.get("error_detail") or "",
         )
@@ -813,7 +814,7 @@ def _start_run(
     ai_warning = notice
     if problem is not None and model_choice != "No AI":
         # Never end a check on an error because the AI failed: fall back to Code only, which
-        # needs no network, and say what happened. Finished AI answers stay cached.
+        # needs no network, and say what happened.
         fallback_dir = tempfile.mkdtemp(prefix="canon_run_")
         try:
             with RUN_LOCK:
@@ -825,8 +826,7 @@ def _start_run(
             next_step = (
                 "Fix the key, then press Check script again."
                 if "key" in problem.title.lower()
-                else "Finished AI answers are saved, so pressing Check script again resumes "
-                "the AI where it stopped."
+                else "Press Check script to try the AI again."
             )
             ai_warning = (
                 f"The AI stopped ({problem.title.rstrip('.')}: {problem.cause.rstrip('.')}). "
@@ -1466,8 +1466,7 @@ def _review(state: dict) -> None:
     else:
         cost = "unknown" if totals["cost_usd"] is None else f"${float(totals['cost_usd']):.4f}"
         st.caption(
-            f"Checked with {friendly_model(totals['model'])} · {totals['calls']} AI calls "
-            f"({totals['cached']} reused) · cost {cost}"
+            f"Checked with {friendly_model(totals['model'])} · {totals['calls']} AI calls · cost {cost}"
         )
     changed = ai_changes(result, cards)
     if changed:

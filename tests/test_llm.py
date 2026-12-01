@@ -60,6 +60,7 @@ def mock_post(monkeypatch, responses, calls=None):
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "CACHE_DIR", tmp_path / "cache")
     monkeypatch.setattr(llm, "RUN_DIR", None)
+    monkeypatch.setattr(llm, "READ_CACHE", True)
     monkeypatch.setattr(llm, "_sleep", lambda seconds: None)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
