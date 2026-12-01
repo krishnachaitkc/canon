@@ -608,3 +608,19 @@ def test_files_without_scenes_get_a_warning_not_silence(monkeypatch):
 
     assert not at.exception
     assert any("found no scenes or spoken lines" in w.value for w in at.warning)
+
+
+def test_gemini_without_any_key_says_so_plainly_and_checks_with_code(monkeypatch):
+    for name in ("GEMINI_API_KEY", "LLM_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("streamlit.secrets", {}, raising=False)
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="method").set_value("Code + AI").run()
+    assert any("Needs a Gemini key" in c for r in at.radio if r.key == "model_choice" for c in (r.proto.captions or []))
+    at.radio(key="model_choice").set_value("Gemini")
+    at.button(key="run_button").click().run()
+
+    assert not at.exception
+    assert at.session_state["canon_run"]["checker"] == "Code only (no Gemini key)"
+    assert any("no Gemini key stored" in w.value for w in at.warning)

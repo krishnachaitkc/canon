@@ -284,6 +284,11 @@ def _bridge_secrets() -> None:
 _bridge_secrets()
 
 
+def has_server_key() -> bool:
+    """True when this app has a Gemini key stored (env or Streamlit secrets)."""
+    return bool(os.getenv("GEMINI_API_KEY") or os.getenv("LLM_API_KEY"))
+
+
 def model_kwargs(
     choice: str, custom_route: str = "", base_url: str = "", reasoning: str = "auto"
 ) -> dict[str, Any]:
@@ -817,10 +822,15 @@ def _start_run(
             fallback = None
         if fallback is not None and fallback["manifest"].get("complete"):
             result, out_dir = fallback, fallback_dir
+            next_step = (
+                "Fix the key, then press Check script again."
+                if "key" in problem.title.lower()
+                else "Finished AI answers are saved, so pressing Check script again resumes "
+                "the AI where it stopped."
+            )
             ai_warning = (
                 f"The AI stopped ({problem.title.rstrip('.')}: {problem.cause.rstrip('.')}). "
-                "These are the Code only results. Finished AI answers are saved, so pressing "
-                "Check script again resumes the AI where it stopped."
+                f"These are the Code only results. {next_step}"
             )
             checker = "Code only (AI stopped)"
             problem = None
@@ -1014,10 +1024,13 @@ def _sidebar() -> None:
         model_choice = "No AI"
         if method != "Code only":
             st.markdown("**3 AI model**")
+            captions = list(MODEL_CAPTIONS)
+            if not has_server_key():
+                captions[0] = "Needs a Gemini key (none stored on this app)"
             model_choice = st.radio(
                 "AI model",
                 MODEL_CHOICES,
-                captions=MODEL_CAPTIONS,
+                captions=captions,
                 key="model_choice",
                 label_visibility="collapsed",
             )
@@ -1061,6 +1074,14 @@ def _sidebar() -> None:
         if st.button("Check script", key="run_button", type="primary", width="stretch"):
             checker = "Code only" if model_choice == "No AI" else model_choice
             notice = ""
+            if model_choice == "Gemini" and not api_key.strip() and not has_server_key():
+                # No key anywhere: say so plainly and still check the script with code.
+                model_choice, checker = "No AI", "Code only (no Gemini key)"
+                notice = (
+                    "This app has no Gemini key stored, so these are the Code only results. "
+                    "Paste a Gemini key in the API key box, or choose My AI key, then press "
+                    "Check script again."
+                )
             go = True
             if model_choice == "My AI key":
                 # No Connect pressed (or it failed): connect now, with the tiny test call, so a
