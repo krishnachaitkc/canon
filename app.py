@@ -1127,8 +1127,8 @@ def _home() -> None:
 
 
 def _lane_header(lane: str, cards: list, run_id: str) -> None:
-    note = ", double check" if lane == "hand" else ""
-    st.subheader(f"{LANE_TITLES[lane]} ({len(cards)}{note})")
+    note = " (double check)" if lane == "hand" else ""
+    st.subheader(f"{LANE_TITLES[lane]}{note} ({len(cards)})")
     if lane == "check":
         places = check_places(cards)
         if st.button(

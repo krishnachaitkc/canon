@@ -263,7 +263,7 @@ def test_the_app_runs_the_sample_offline_and_shows_cards_and_metrics():
     assert any(value.startswith("Check first") for value in headers)
     assert any(value.startswith("Fix by hand") for value in headers)
     # Lanes are titles only; Fix by hand says to double check.
-    assert any(value.startswith("Fix by hand (") and value.endswith(", double check)") for value in headers)
+    assert any(value.startswith("Fix by hand (double check) (") for value in headers)
     shown = " ".join(item.value for item in at.caption) + " ".join(m.value for m in at.markdown)
     assert "One click: Fix all ready." not in shown
     assert "Read each card, then press Fix." not in shown
