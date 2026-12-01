@@ -33,6 +33,7 @@ from canon.issues import (
     LANES,
     SEVERITY_WHERE,
     WHERE_LABELS,
+    ai_changes,
     apart_lines,
     build_cards,
     by_hand_rows,
@@ -55,8 +56,13 @@ ROOT = Path(__file__).resolve().parent
 SAMPLE = ROOT / "samples" / "ravenscar"
 RUN_LOCK = threading.Lock()
 PAGES = ["Home", "Review", "Download"]
-MODEL_CHOICES = ["No AI", "Gemini", "DeepSeek", "Other model"]
-MODEL_ALIASES = {"No AI": "Code only", "Gemini": "Gemini free", "Other model": "Custom"}
+MODEL_CHOICES = ["No AI", "Gemini", "My AI key"]
+MODEL_ALIASES = {
+    "No AI": "Code only",
+    "Gemini": "Gemini free",
+    "Other model": "Custom",
+    "My AI key": "Custom",
+}
 HAND_OPTIONS = ["I'll fix it by hand", "Not a problem"]
 HAND_VALUES = {"I'll fix it by hand": "by_hand", "Not a problem": "not_a_problem"}
 KIND_BY_LABEL = {label: kind for kind, label in KIND_TITLES.items()}
@@ -80,20 +86,24 @@ KEY_HELP = {
         "server key."
     ),
     "Other model": "Paste the key for your endpoint, if it needs one. Leave empty to use the server key.",
+    "My AI key": (
+        "Any key: Claude, OpenAI, DeepSeek, Gemini, OpenRouter, Groq and more. Canon recognises "
+        "the company from the key and picks a model."
+    ),
 }
 MODEL_CAPTIONS = [
     "Instant · free · sends nothing",
     "Free · about 1 min per 50 episodes",
-    "Best results · needs your key",
-    "Any OpenAI-compatible, Claude or Gemini model",
+    "Paste any AI key · Canon connects it",
 ]
-ROUTE_HELP = (
-    "provider/name. openai/<name> for any OpenAI-compatible API (with a base URL), "
-    "anthropic/<name> for Claude, gemini/<name> for Google, deepseek/<name> for DeepSeek."
+EXTRA_HELP = (
+    "Only needed for a private company gateway: paste its address (URL), or the whole Python "
+    "or curl example you were given. Canon reads the address and model name from it."
 )
-BASE_URL_HELP = (
-    "Only for a gateway or self-hosted model, usually ending in /v1. "
-    "Leave empty for OpenAI, Anthropic, Google or DeepSeek themselves."
+PROBE_HELP = (
+    "When the key's shape is unknown, Canon asks the big providers one at a time to list "
+    "their models (no script text is sent). Turn this off to never send the key to a "
+    "provider it does not look like."
 )
 REASONING_CHOICES = ["auto", "off", "low", "medium", "high"]
 REASONING_HELP = (
@@ -666,6 +676,7 @@ def _start_run(
     custom_base: str,
     api_key: str,
     reasoning: str = "auto",
+    checker: str | None = None,
 ) -> bool:
     api_key = (api_key or "").strip()
     try:
@@ -782,52 +793,97 @@ def _start_run(
         "input_path": input_path,
         "run_id": uuid.uuid4().hex,
         "label": label,
-        "checker": model_choice,
+        "checker": checker or model_choice,
         "input_stats": input_stats,
     }
     _go("Review")
     return True
 
 
-def _test_connection(
-    model_choice: str, custom_route: str, custom_base: str, api_key: str, reasoning: str
-) -> None:
-    """One tiny real call, so a wrong key, address or model name shows up in seconds."""
-    try:
+def _conn_fingerprint(key: str, extra: str) -> str:
+    return hashlib.sha256(f"{key.strip()}\n{extra.strip()}".encode()).hexdigest()
+
+
+def _connection(key: str, extra: str) -> dict | None:
+    """The saved connection, if it was made from this exact key and pasted text."""
+    conn = st.session_state.get("canon_conn")
+    if conn and conn.get("fingerprint") == _conn_fingerprint(key, extra):
+        return conn
+    return None
+
+
+def _connect(key: str, extra: str, probe: bool, test: bool = True) -> dict | None:
+    """Recognise the key, pick a model and (by default) make one tiny test call."""
+    from canon.connect import connect
+
+    st.session_state["canon_conn"] = None
+    with st.spinner("Recognising the key..."):
+        found = connect(f"{key.strip()}\n{extra.strip()}", probe=probe)
+    conn = {
+        "fingerprint": _conn_fingerprint(key, extra),
+        "ok": found.ok,
+        "message": found.message,
+        "label": found.label,
+        "kind": found.kind,
+        "how": found.how,
+        "tried": found.tried_line,
+        "base_url": found.base_url,
+        "model": found.model,
+        "models": found.models,
+        "key": found.key,
+        "test": "",
+    }
+    if found.ok and test:
         from canon.__main__ import check_model
 
-        kwargs = model_kwargs(model_choice, custom_route, custom_base, reasoning)
-    except ValueError as exc:
-        _show_error(describe(exc))
+        env = st.session_state.get("canon_key_env") or f"CANON_APP_KEY_{uuid.uuid4().hex}"
+        st.session_state["canon_key_env"] = env
+        os.environ[env] = found.key
+        try:
+            with st.spinner(f"Asking {found.model} for one tiny answer..."):
+                with RUN_LOCK:
+                    ok, message = check_model(found.route, found.base_url, env)
+        finally:
+            os.environ.pop(env, None)
+        conn["ok"] = ok
+        conn["test"] = message
+        if not ok:
+            conn["message"] = (
+                f"{found.label} accepted the key, but the test call to {found.model} failed. "
+                "Pick another model below and press Connect again."
+            )
+    st.session_state["canon_conn"] = conn
+    return conn
+
+
+def _connection_panel(key: str, extra: str) -> None:
+    conn = _connection(key, extra)
+    if not conn:
+        if key.strip():
+            st.caption("Press Connect to check the key, or just press Check script.")
         return
-    except ImportError:
-        st.warning("Connection test is not available on this build. Run the check instead.")
-        return
-    api_key = (api_key or "").strip()
-    key_env = st.session_state.get("canon_key_env") or f"CANON_APP_KEY_{uuid.uuid4().hex}"
-    st.session_state["canon_key_env"] = key_env
-    api_key_env = key_env if api_key else None
-    if api_key_env:
-        os.environ[api_key_env] = api_key
-    try:
-        with st.spinner("Asking the model for one tiny answer..."):
-            with RUN_LOCK:
-                ok, message = check_model(
-                    kwargs["model"],
-                    kwargs.get("base_url"),
-                    api_key_env,
-                    kwargs.get("reasoning"),
-                )
-    finally:
-        if api_key_env:
-            os.environ.pop(api_key_env, None)
-    if ok:
-        st.success(f"Connected to {kwargs['model']}. {message}")
+    if conn["ok"]:
+        st.success(f"Connected: {conn['model']} via {conn['label']}")
+        if conn.get("how"):
+            st.caption(f"Recognised from {conn['how']}.")
     else:
-        title, _, rest = message.partition("\n")
-        st.error(title)
-        if rest:
-            st.code(rest, language="text")
+        st.error(conn["message"])
+        if conn.get("test"):
+            st.code(conn["test"], language="text")
+    if conn.get("tried") and (conn["tried"].count(",") >= 1 or not conn["ok"]):
+        st.caption(f"Tried: {conn['tried']}")
+    if conn.get("models"):
+        current = conn["model"] if conn["model"] in conn["models"] else conn["models"][0]
+        picked = st.selectbox(
+            "Model",
+            conn["models"],
+            index=conn["models"].index(current),
+            key=f"conn_model|{conn['fingerprint'][:12]}",
+            accept_new_options=True,
+            help="Canon picked this one. Choose or type another if you prefer.",
+        )
+        if picked and picked != conn["model"]:
+            conn["model"] = picked
 
 
 def _files_help() -> None:
@@ -873,19 +929,7 @@ def _sidebar() -> None:
             label_visibility="collapsed",
         )
         custom_route, custom_base, api_key, reasoning = "", "", "", "auto"
-        if model_choice == "Other model":
-            custom_route = st.text_input(
-                "Model name",
-                placeholder="openai/model-name or anthropic/model-name",
-                key="custom_route",
-                help=ROUTE_HELP,
-            )
-            custom_base = st.text_input(
-                "Base URL",
-                placeholder="https://your-gateway.example/v1 (optional)",
-                key="custom_base_url",
-                help=BASE_URL_HELP,
-            )
+        extra, probe = "", True
         if model_choice != "No AI":
             api_key = st.text_input(
                 "API key",
@@ -896,19 +940,51 @@ def _sidebar() -> None:
             warning = key_warning(model_choice, api_key)
             if warning:
                 st.warning(warning)
-        if model_choice == "Other model":
-            reasoning = st.selectbox(
-                "Reasoning", REASONING_CHOICES, key="reasoning", help=REASONING_HELP
-            )
-            if st.button("Test connection", key="test_button", width="stretch"):
-                _test_connection(model_choice, custom_route, custom_base, api_key, reasoning)
+        if model_choice == "My AI key":
+            with st.expander("Given a URL or code example?"):
+                extra = st.text_area(
+                    "Address or code example",
+                    key="conn_extra",
+                    height=90,
+                    placeholder="https://gateway.example.com/v1  or a curl / Python snippet",
+                    help=EXTRA_HELP,
+                )
+            with st.expander("Options"):
+                probe = st.toggle(
+                    "Try other companies if the key is unknown", True, key="conn_probe", help=PROBE_HELP
+                )
+                reasoning = st.selectbox(
+                    "Reasoning", REASONING_CHOICES, key="reasoning", help=REASONING_HELP
+                )
+            if st.button(
+                "Connect",
+                key="connect_button",
+                width="stretch",
+                disabled=not api_key.strip() and not extra.strip(),
+            ):
+                _connect(api_key, extra, probe)
+            _connection_panel(api_key, extra)
         if model_choice != "No AI":
             st.caption(SLOW_MODEL_NOTE)
 
         if st.button("Check script", key="run_button", type="primary", width="stretch"):
-            _start_run(
-                input_mode, uploads, model_choice, custom_route, custom_base, api_key, reasoning
-            )
+            checker = model_choice
+            go = True
+            if model_choice == "My AI key":
+                conn = _connection(api_key, extra) or _connect(api_key, extra, probe, test=False)
+                if conn and conn.get("model") and conn.get("kind"):
+                    custom_route = f"{conn['kind']}/{conn['model']}"
+                    custom_base = conn.get("base_url") or ""
+                    api_key = conn.get("key") or api_key
+                    checker = f"{conn['model']} via {conn['label']}"
+                else:
+                    go = False
+                    st.error((conn or {}).get("message") or "Paste an API key first.")
+            if go:
+                _start_run(
+                    input_mode, uploads, model_choice, custom_route, custom_base, api_key,
+                    reasoning, checker=checker,
+                )
 
         state = st.session_state.get("canon_run")
         if state and state.get("manifest", {}).get("complete"):
@@ -1195,6 +1271,9 @@ def _review(state: dict) -> None:
             f"Checked with {friendly_model(totals['model'])} · {totals['calls']} AI calls "
             f"({totals['cached']} reused) · cost {cost}"
         )
+    changed = ai_changes(result, cards)
+    if changed:
+        st.info("**What the AI changed:** " + " · ".join(changed) + ".")
 
     _lane_guide()
 

@@ -904,3 +904,51 @@ def all_text(cards: list[Card]) -> list[str]:
         text.extend(card.options)
         text.append(card.default)
     return [item for item in text if item]
+
+
+def ai_changes(result: dict, cards: list[Card]) -> list[str]:
+    """What the AI did that code alone would not have. Empty for a code-only run.
+
+    Code alone would put every look-alike name, every speaker-label guess and every
+    spell-checker hit in Check first. The AI throws some out, confirms others (those become
+    one-click Ready to fix) and leaves the ones it is unsure about for a person.
+    """
+    manifest = result.get("manifest") or {}
+    models = manifest.get("model") or []
+    if manifest.get("no_model") or not models:
+        return []
+    parts = []
+
+    apart: dict[str, list[str]] = {}
+    for entry in result.get("apart") or []:
+        spellings = apart.setdefault(entry.get("candidate") or "", [])
+        for spelling in entry.get("spellings") or []:
+            if spelling not in spellings:
+                spellings.append(spelling)
+    sets = [spellings for spellings in apart.values() if len(spellings) >= 2]
+    if sets:
+        example = " and ".join(sets[0][:2])
+        noun = "set" if len(sets) == 1 else "sets"
+        parts.append(f"kept {len(sets)} {noun} of look-alike names apart (e.g. {example}: different names)")
+
+    cleared = [v for v in result.get("verdicts") or [] if str(v.get("verdict", "")).lower() != "typo"]
+    if cleared:
+        word = "word" if len(cleared) == 1 else "words"
+        parts.append(f"cleared {len(cleared)} spell-checker {word} as correct (e.g. {cleared[0].get('word', '')})")
+
+    ready = [card for card in cards if card.lane == "ready"]
+    if ready:
+        noun = "fix" if len(ready) == 1 else "fixes"
+        parts.append(f"confirmed {len(ready)} {noun}, now one click in Ready to fix")
+
+    unsure = [
+        card
+        for card in cards
+        if card.lane == "check"
+        and card.findings
+        and card.findings[0].detector in ("names", "speakers")
+        and all(f.source == "check" for f in card.findings)
+    ]
+    if unsure:
+        parts.append(f"was unsure about {len(unsure)}, left in Check first for you")
+    return parts

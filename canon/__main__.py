@@ -85,6 +85,42 @@ def smoke(route, base_url=None, api_key_env=None, reasoning=None, params=None) -
     return 0 if ok else 1
 
 
+def connect_command(api_key_env: str | None, text: str | None, probe: bool, test: bool) -> int:
+    """Paste-and-connect from the command line: recognise the key, pick a model, test it."""
+    import os
+
+    from .connect import connect
+
+    pasted = text or ""
+    if api_key_env:
+        key = os.getenv(api_key_env, "")
+        if not key:
+            print(f"status: FAILED\n{api_key_env} is not set.")
+            return 1
+        pasted = f"{key}\n{pasted}"
+    found = connect(pasted, probe=probe)
+    if found.tried:
+        print("tried: " + ", ".join(f"{label} {'accepted' if ok else 'refused'}" for label, ok in found.tried))
+    if not found.ok:
+        print(f"status: FAILED\n{found.message}")
+        return 1
+    print(f"provider: {found.label} (recognised from {found.how})")
+    print(f"model: {found.route}" + (f"  base url: {found.base_url}" if found.base_url else ""))
+    if not test:
+        return 0
+    env = "CANON_CONNECT_KEY"
+    os.environ[env] = found.key
+    try:
+        ok, message = check_model(found.route, found.base_url, env)
+    finally:
+        os.environ.pop(env, None)
+    print(f"status: {message}" if ok else f"status: FAILED\n{message}")
+    if ok:
+        base = f" --base-url {found.base_url}" if found.base_url else ""
+        print(f"run with: python -m canon run -i <scripts> -o <out> --model {found.route}{base} --api-key-env <VAR>")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="canon")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -99,6 +135,12 @@ def main(argv: list[str] | None = None) -> int:
     smoke_parser.add_argument("--api-key-env", default=None, help="environment variable holding the key")
     smoke_parser.add_argument("--reasoning", choices=REASONING_LEVELS, default="auto", help=REASONING_HELP)
     smoke_parser.add_argument("--param", action="append", default=None, help=PARAM_HELP)
+
+    connect_parser = sub.add_parser("connect", help="recognise a key (or pasted URL/snippet), pick a model, test it")
+    connect_parser.add_argument("--api-key-env", default=None, help="environment variable holding the key")
+    connect_parser.add_argument("--text", default=None, help="a pasted URL or code snippet (may hold the key)")
+    connect_parser.add_argument("--no-probe", action="store_true", help="never send the key to providers it does not look like")
+    connect_parser.add_argument("--no-test", action="store_true", help="skip the one tiny test call")
 
     run_parser = sub.add_parser("run", help="run Canon on a show")
     run_parser.add_argument("--input", "-i", required=True, help="folder or zip of screenplays")
@@ -155,6 +197,8 @@ def main(argv: list[str] | None = None) -> int:
         return doctor(args.input, title=args.title)
     if args.command == "smoke":
         return smoke(args.model, args.base_url, args.api_key_env, args.reasoning, parse_params(args.param))
+    if args.command == "connect":
+        return connect_command(args.api_key_env, args.text, not args.no_probe, not args.no_test)
     if args.command == "run":
         return run_command(args)
     if args.command == "compare":

@@ -85,7 +85,7 @@ def test_a_bad_key_is_shown_as_a_readable_card(monkeypatch):
     monkeypatch.setattr("canon.pipeline.run", bad_key)
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
-    at.radio(key="model_choice").set_value("DeepSeek")
+    at.radio(key="model_choice").set_value("Gemini")
     at.button(key="run_button").click().run()
 
     assert not at.exception
@@ -425,3 +425,78 @@ def test_clock_shows_minutes_and_seconds():
     assert canon_app._clock("00:22.80") == "0:22"
     assert canon_app._clock("01:05.00") == "1:05"
     assert canon_app._clock("bad") == "bad"
+
+
+def test_my_ai_key_without_a_key_asks_for_one_and_does_not_run():
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="model_choice").set_value("My AI key").run()
+    at.button(key="run_button").click().run()
+
+    assert not at.exception
+    assert any("Paste an API key first" in error.value for error in at.error)
+    assert "canon_run" not in at.session_state or not at.session_state["canon_run"]
+
+
+def test_my_ai_key_connects_and_the_review_says_what_the_ai_changed(monkeypatch):
+    from canon import connect as connect_module
+
+    seen = {}
+
+    def fake_connect(text, probe=True, get=None):
+        seen["text"], seen["probe"] = text, probe
+        return connect_module.Connection(
+            True, "ok", provider="deepseek", label="DeepSeek", kind="fake", key="sk-test",
+            model="recorded", models=["recorded"], tried=[("DeepSeek", True)], how="the key's shape",
+        )
+
+    monkeypatch.setattr(connect_module, "connect", fake_connect)
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="model_choice").set_value("My AI key").run()
+    at.text_input(key="api_key").set_value("sk-test").run()
+    at.button(key="run_button").click().run()
+
+    assert not at.exception
+    assert not at.error
+    assert seen["text"].startswith("sk-test")
+    assert seen["probe"] is True
+    state = at.session_state["canon_run"]
+    assert state["checker"] == "recorded via DeepSeek"
+    assert state["manifest"]["model"][0] == "fake/recorded"
+    info = " ".join(item.value for item in at.info)
+    assert "**What the AI changed:**" in info
+    assert "now one click in Ready to fix" in info
+
+
+def test_ai_changes_is_empty_for_a_code_only_run():
+    from canon.issues import ai_changes
+
+    assert ai_changes({"manifest": {"no_model": True, "model": []}}, []) == []
+
+
+def test_ai_changes_counts_kept_apart_cleared_confirmed_and_unsure():
+    from canon.issues import ai_changes
+
+    ai = SimpleNamespace(detector="names", source="ai")
+    unsure = SimpleNamespace(detector="speakers", source="check")
+    cards = [
+        SimpleNamespace(lane="ready", findings=(ai,)),
+        SimpleNamespace(lane="ready", findings=(ai,)),
+        SimpleNamespace(lane="check", findings=(unsure,)),
+    ]
+    result = {
+        "manifest": {"model": ["deepseek/deepseek-flash"]},
+        "apart": [
+            {"candidate": "N1", "spellings": ["Noble"]},
+            {"candidate": "N1", "spellings": ["Nobleman"]},
+            {"candidate": "N2", "spellings": ["Ash"]},
+        ],
+        "verdicts": [{"word": "Ravenscar", "verdict": "name"}, {"word": "recieve", "verdict": "typo"}],
+    }
+    assert ai_changes(result, cards) == [
+        "kept 1 set of look-alike names apart (e.g. Noble and Nobleman: different names)",
+        "cleared 1 spell-checker word as correct (e.g. Ravenscar)",
+        "confirmed 2 fixes, now one click in Ready to fix",
+        "was unsure about 1, left in Check first for you",
+    ]
