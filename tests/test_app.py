@@ -262,7 +262,10 @@ def test_the_app_runs_the_sample_offline_and_shows_cards_and_metrics():
     assert any(value.startswith("Ready to fix") for value in headers)
     assert any(value.startswith("Check first") for value in headers)
     assert any(value.startswith("Fix by hand") for value in headers)
+    # The three explanation boxes are gone; each lane keeps its one-line rule under its title.
     shown = " ".join(markdown.value for markdown in at.markdown)
+    assert "**Ready to fix:**" not in shown
+    shown = " ".join(item.value for item in at.caption)
     assert "Canon is sure and can change these for you. One click: Fix all ready." in shown
     assert "Canon can change these, but no AI confirmed them. Read each card, then press Fix." in shown
     assert "Canon can't change these for you (building names, a person hidden on purpose)" in shown

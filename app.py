@@ -1127,14 +1127,6 @@ def _home() -> None:
     st.caption("AI can be wrong, so you decide every fix.")
 
 
-def _lane_guide() -> None:
-    """Three small boxes that explain the lanes before the cards."""
-    columns = st.columns(3)
-    for column, lane in zip(columns, LANES):
-        with column, st.container(border=True):
-            st.markdown(f"**{LANE_TITLES[lane]}:** {LANE_RULES[lane]}")
-
-
 def _lane_header(lane: str, cards: list, run_id: str) -> None:
     st.subheader(f"{LANE_TITLES[lane]} ({len(cards)})")
     st.caption(LANE_RULES[lane])
@@ -1415,8 +1407,6 @@ def _review(state: dict) -> None:
     changed = ai_changes(result, cards)
     if changed:
         st.info("**What the AI changed:** " + " · ".join(changed) + ".")
-
-    _lane_guide()
 
     total = len(cards)
     st.progress(decided_count(cards, fix, hand) / total if total else 0.0)
