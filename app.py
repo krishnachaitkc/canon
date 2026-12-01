@@ -113,25 +113,9 @@ REASONING_HELP = (
 )
 SCRIPT_CAPTIONS = ["The bundled sample show", "Your .zip or .txt files"]
 FILES_HELP = [
-    "One `.zip` of episode files, or one or more `.txt` files.",
-    "One episode per file. The number comes from `EPISODE NUMBER:` or the file name, "
-    "e.g. `episode-001-....txt`.",
-    "The script format: `EPISODE LOGLINE:`, `CONTINUITY NOTES:`, `--- SCRIPT START ---`, "
-    "then per scene `SCENE 01`, `Scene heading: EXT. MOOR ROAD – NIGHT`, "
-    "`Scene start:`/`Scene end:`, then beats such as `**CAMERA:**` or "
-    "`**EDMUND (Tense):**` with `Start: (00:05.00) | End: (00:09.00)` and the text.",
+    "One `.zip` of episodes, or one or more `.txt` files.",
+    "One episode per file.",
 ]
-SAMPLE_LINES = """EPISODE NUMBER: Episode 1
-EPISODE LOGLINE: On a storm-dark moor road, a stranger asks the way ...
-CONTINUITY NOTES: First episode. Establishes Edmund Thorne's return ...
---- SCRIPT START ---
-SCENE 01
-Scene heading: EXT. MOOR ROAD – NIGHT
-Scene start: 00:00.00
-Scene end: 00:38.00
-**CAMERA:**
-Start: (00:00.00) | End: (00:05.00)
-Wide shot of a low stone cottage on the black moor ..."""
 WHAT_IT_FINDS = [
     {
         "Kind": "Name",
@@ -925,14 +909,6 @@ def _files_help() -> None:
         st.markdown(f"- {line}")
 
 
-def _sample_lines() -> str:
-    path = SAMPLE / "episode-001-the-road.txt"
-    try:
-        return "\n".join(path.read_text(encoding="utf-8").splitlines()[:10])
-    except OSError:
-        return SAMPLE_LINES
-
-
 def _sidebar() -> None:
     with st.sidebar:
         st.title("Canon")
@@ -1084,7 +1060,6 @@ def _home() -> None:
 
     st.subheader("What files work")
     _files_help()
-    st.code(_sample_lines(), language="text")
     st.download_button(
         "Download the sample show (.zip)",
         _sample_zip(),
