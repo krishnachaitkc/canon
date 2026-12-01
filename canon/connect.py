@@ -12,6 +12,7 @@ The model calls themselves still go through `canon.llm`; this module only decide
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Callable
 from urllib.parse import urlparse
@@ -102,6 +103,16 @@ HOSTS = {
     "api.cerebras.ai": "cerebras",
     "router.huggingface.co": "huggingface",
 }
+
+# Used when a known provider's model list cannot be read (busy, down, no list): the one tiny
+# test call then decides. Only names Canon has used.
+DEFAULT_MODEL = {
+    "deepseek": "deepseek-flash",
+    "gemini": "gemini-3.5-flash-lite",
+    "anthropic": "claude-sonnet-5-5",
+    "openai": "gpt-6-luna",
+}
+RETRY_PAUSE = 2.0
 
 # Asked in this order when a key's shape is unknown.
 PROBE_ORDER = ("openai", "deepseek", "anthropic", "gemini", "openrouter")
@@ -273,10 +284,19 @@ def list_models(
     """(accepted, model names, problem). 401/403 means the key is not this provider's."""
     provider = PROVIDERS[provider_id]
     url, headers = _models_request(provider, key, base_url)
-    try:
-        response = get(url, headers=headers, timeout=TIMEOUT)
-    except requests.RequestException as exc:
-        return False, [], f"could not reach {url.split('?')[0]}: {type(exc).__name__}"
+    response = None
+    for attempt in range(2):  # one quiet retry for a busy or flaky provider
+        try:
+            response = get(url, headers=headers, timeout=TIMEOUT)
+        except requests.RequestException as exc:
+            if attempt == 0:
+                time.sleep(RETRY_PAUSE)
+                continue
+            return False, [], f"could not reach {url.split('?')[0]}: {type(exc).__name__}"
+        if response.status_code in (429, 500, 502, 503, 504) and attempt == 0:
+            time.sleep(RETRY_PAUSE)
+            continue
+        break
     if response.status_code in (401, 403):
         return False, [], "the key was not accepted"
     if response.status_code >= 400:
@@ -351,6 +371,15 @@ def connect(text: str, probe: bool = True, get: Getter = requests.get) -> Connec
         if not ok and provider_id == "gateway" and pasted.model and "not accepted" not in problem:
             # Some gateways have no model list. A model name in the paste is enough to try.
             ok, names = True, [pasted.model]
+        if (
+            not ok
+            and provider_id == pasted.provider
+            and "not accepted" not in problem
+            and (pasted.model or provider_id in DEFAULT_MODEL)
+        ):
+            # The key's provider is known but its model list could not be read (busy, down).
+            # That list only picks a model, so use the usual one; the test call decides.
+            ok, names = True, [pasted.model or DEFAULT_MODEL[provider_id]]
         if not ok:
             continue
         model = pasted.model if pasted.model else pick_model(provider_id, names)

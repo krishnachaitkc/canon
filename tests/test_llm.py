@@ -563,3 +563,31 @@ def test_run_many_keeps_reporting_while_a_slow_answer_is_pending(monkeypatch):
     waiting = [row for row in seen if row == ("names", 0, 1)]
     assert len(waiting) >= 3  # the first report plus heartbeats while the call runs
     assert seen[-1] == ("names", 1, 1)
+
+
+def test_a_stalled_provider_is_retried_once_then_given_up(monkeypatch):
+    calls = []
+    mock_post(
+        monkeypatch,
+        [requests.exceptions.ReadTimeout("stalled"), requests.exceptions.ReadTimeout("stalled")],
+        calls,
+    )
+    with pytest.raises(Exception) as error:
+        llm.generate("names", "prompt", Out, models=[MODEL], no_fallback=True)
+    assert len(calls) == 2  # one retry, not five
+    assert calls[0]["timeout"] == (llm.CONNECT_TIMEOUT, llm.READ_TIMEOUT)
+    assert "did not answer" in str(error.value)
+
+
+def test_a_stalled_call_that_answers_on_the_retry_succeeds(monkeypatch):
+    mock_post(monkeypatch, [requests.exceptions.ReadTimeout("stalled"), openai_response('{"ok": true}')])
+    assert llm.generate("names", "prompt", Out, models=[MODEL]).ok is True
+
+
+def test_a_dropped_network_is_retried_twice_then_given_up(monkeypatch):
+    calls = []
+    drop = requests.exceptions.ConnectionError("down")
+    mock_post(monkeypatch, [drop, drop, drop], calls)
+    with pytest.raises(Exception):
+        llm.generate("names", "prompt", Out, models=[MODEL], no_fallback=True)
+    assert len(calls) == 3

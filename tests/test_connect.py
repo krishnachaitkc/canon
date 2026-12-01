@@ -167,3 +167,37 @@ def test_rejected_known_key_says_which_provider_refused():
     found = connect(DEEPSEEK, get=FakeGet({}))
     assert not found.ok
     assert "DeepSeek did not accept" in found.message
+
+
+@pytest.mark.parametrize("status", [429, 500, 503, 404])
+def test_a_busy_or_missing_model_list_still_connects_a_known_key(monkeypatch, status):
+    import canon.connect as connect_module
+
+    monkeypatch.setattr(connect_module, "RETRY_PAUSE", 0)
+    get = FakeGet({"https://api.deepseek.com/models": Reply(status, {})})
+    found = connect(DEEPSEEK, get=get)
+    assert found.ok
+    assert found.route == "deepseek/deepseek-flash"  # the usual model; the test call decides
+
+
+def test_a_flaky_model_list_is_retried_once(monkeypatch):
+    import canon.connect as connect_module
+
+    monkeypatch.setattr(connect_module, "RETRY_PAUSE", 0)
+    replies = iter([Reply(503, {}), Reply(200, {"data": [{"id": "deepseek-chat"}]})])
+    found = connect(DEEPSEEK, get=lambda url, headers=None, timeout=None: next(replies))
+    assert found.ok and found.model == "deepseek-chat"
+
+
+def test_a_rejected_key_is_never_papered_over(monkeypatch):
+    import canon.connect as connect_module
+
+    monkeypatch.setattr(connect_module, "RETRY_PAUSE", 0)
+    found = connect(DEEPSEEK, get=FakeGet({"https://api.deepseek.com/models": Reply(401, {})}))
+    assert not found.ok
+    assert found.message == "DeepSeek did not accept this key."
+
+
+@pytest.mark.parametrize("pasted", ["  {k}  \n", '"{k}"', "Bearer {k}", "DEEPSEEK_API_KEY={k}", 'api_key = "{k}"'])
+def test_the_key_is_found_however_it_was_pasted(pasted):
+    assert read_paste(pasted.format(k=DEEPSEEK)).key == DEEPSEEK

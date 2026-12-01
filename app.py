@@ -692,6 +692,7 @@ def _start_run(
     api_key: str,
     reasoning: str = "auto",
     checker: str | None = None,
+    notice: str = "",
 ) -> bool:
     api_key = (api_key or "").strip()
     try:
@@ -773,6 +774,11 @@ def _start_run(
                 line.markdown(text)
 
             _set_progress(progress)
+            if RUN_LOCK.locked():
+                line.markdown(
+                    "**Waiting:** another check is running on this app (maybe in another tab). "
+                    "Yours starts as soon as it ends."
+                )
             try:
                 with RUN_LOCK:
                     result = run(input_path, out_dir, api_key_env=api_key_env, **kwargs)
@@ -799,7 +805,7 @@ def _start_run(
             manifest.get("error_detail") or "",
         )
 
-    ai_warning = ""
+    ai_warning = notice
     if problem is not None and model_choice != "No AI":
         # Never end a check on an error because the AI failed: fall back to Code only, which
         # needs no network, and say what happened. Finished AI answers stay cached.
@@ -1054,6 +1060,7 @@ def _sidebar() -> None:
 
         if st.button("Check script", key="run_button", type="primary", width="stretch"):
             checker = "Code only" if model_choice == "No AI" else model_choice
+            notice = ""
             go = True
             if model_choice == "My AI key":
                 # No Connect pressed (or it failed): connect now, with the tiny test call, so a
@@ -1066,13 +1073,23 @@ def _sidebar() -> None:
                     custom_base = conn.get("base_url") or ""
                     api_key = conn.get("key") or api_key
                     checker = f"{conn['model']} via {conn['label']}"
+                elif conn:
+                    # The key did not connect: still check the script with Code only and say
+                    # why at the top, so the demo goes on. Fix the key, then check again.
+                    info = _connect_error(conn)
+                    model_choice, custom_route, custom_base, api_key = "No AI", "", "", ""
+                    checker = "Code only (AI not connected)"
+                    notice = (
+                        f"Canon could not connect to your AI ({info.cause.rstrip('.')}). These "
+                        "are the Code only results. Fix the key, then press Check script again."
+                    )
                 else:
                     go = False
                     _fail(_connect_error(conn))
             if go:
                 _start_run(
                     input_mode, uploads, model_choice, custom_route, custom_base, api_key,
-                    reasoning, checker=checker,
+                    reasoning, checker=checker, notice=notice,
                 )
 
         state = st.session_state.get("canon_run")

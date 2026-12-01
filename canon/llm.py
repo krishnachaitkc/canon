@@ -23,11 +23,16 @@ JSON_RULE = '\n\nReturn strict, valid JSON. Escape any double quote inside a str
 BACKOFFS = (10, 25, 40, 55, 70)
 MAX_INVALID = 3
 MAX_RATE_LIMIT = 8
-# A reasoning answer of up to 32,000 tokens can take over 5 minutes, and nothing arrives until it
-# is done; a shorter limit throws away a call that was going fine. Not reaching the provider at
-# all still fails fast.
+# Nothing arrives until a reasoning answer is done. The slowest real answer measured on the
+# 50-episode show took 164 s; a call that passes 240 s has stalled, and its retry usually answers
+# quickly (one stalled call measured 300 s, then 55 s on the retry). A stalled call is retried
+# once, a dropped connection twice, a server error three times, so a hung provider gives up in
+# minutes, not an hour, and the app then shows the Code only results.
 CONNECT_TIMEOUT = 20
-READ_TIMEOUT = 600
+READ_TIMEOUT = 240
+MAX_STALLS = 1
+MAX_NETWORK_RETRIES = 2
+MAX_SERVER_RETRIES = 3
 
 RUN_DIR: Path | None = None
 _LOG = logging.getLogger(__name__)
@@ -711,8 +716,14 @@ def _call_model(
             response = requests.post(url, headers=headers, json=body, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT))
         except requests.RequestException as exc:
             _bump(stage, retries=1)
-            if transport_attempt >= len(BACKOFFS):
+            stalled = isinstance(exc, requests.Timeout) and not isinstance(exc, requests.ConnectTimeout)
+            limit = MAX_STALLS if stalled else MAX_NETWORK_RETRIES
+            if transport_attempt >= limit:
                 reason = _one_line(f"{type(exc).__name__}: {_sanitize(str(exc), key)}", 160)
+                if stalled:
+                    raise _NextModel(
+                        f"the provider did not answer within {READ_TIMEOUT} s, {transport_attempt + 1} times ({reason})"
+                    )
                 raise _NextModel(
                     f"could not reach the provider after {transport_attempt + 1} tries ({reason})"
                 )
@@ -875,7 +886,7 @@ def _call_model(
 
         if status in (500, 502, 503, 504):
             _bump(stage, retries=1)
-            if transport_attempt >= len(BACKOFFS):
+            if transport_attempt >= MAX_SERVER_RETRIES:
                 raise _NextModel(f"server error HTTP {status}")
             _sleep(BACKOFFS[transport_attempt])
             transport_attempt += 1

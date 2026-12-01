@@ -508,7 +508,7 @@ def test_ai_changes_counts_kept_apart_cleared_confirmed_and_unsure():
     ]
 
 
-def test_a_failed_connection_clears_old_results_instead_of_showing_them(monkeypatch):
+def test_a_key_that_will_not_connect_still_checks_with_code_only_and_says_why(monkeypatch):
     from canon import connect as connect_module
 
     monkeypatch.setattr(
@@ -522,7 +522,7 @@ def test_a_failed_connection_clears_old_results_instead_of_showing_them(monkeypa
     at.radio(key="input_mode").set_value("Sample show")
     at.radio(key="method").set_value("Code only")
     at.button(key="run_button").click().run()
-    assert at.session_state["canon_run"]
+    first_run = at.session_state["canon_run"]["run_id"]
 
     at.radio(key="method").set_value("Code + AI").run()
     at.radio(key="model_choice").set_value("My AI key").run()
@@ -530,11 +530,14 @@ def test_a_failed_connection_clears_old_results_instead_of_showing_them(monkeypa
     at.button(key="run_button").click().run()
 
     assert not at.exception
-    assert at.session_state["canon_run"] is None
-    shown = " ".join(error.value for error in at.error)
+    assert [e.value for e in at.error] == [e.value for e in at.sidebar.error]  # only the key panel says it failed
+    state = at.session_state["canon_run"]
+    assert state["run_id"] != first_run  # a fresh check, never the old results
+    assert state["checker"] == "Code only (AI not connected)"
+    shown = " ".join(w.value for w in at.warning)
     assert "Canon could not connect to your AI" in shown
     assert "DeepSeek did not accept" in shown
-    assert not any(value.startswith("Ready to fix") for value in (item.value for item in at.subheader))
+    assert any(m.label == "Issues" for m in at.metric)
 
 
 def test_details_for_a_time_card_show_both_scenes_and_the_heading_that_changes():
