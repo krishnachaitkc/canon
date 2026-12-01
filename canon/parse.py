@@ -88,36 +88,75 @@ def default_title(input_source: str) -> str:
     return re.sub(r"\s+", " ", base).strip()
 
 
-def read_input(input_source: str) -> list[tuple[str, str]]:
-    """Return (filename, text) pairs from a folder or zip, in natural order."""
+def decode_text(data: bytes) -> str:
+    """Script bytes as text, whatever editor saved them.
+
+    UTF-8 (with or without a BOM) and UTF-16/32 with a BOM are read exactly. Anything that
+    is not valid UTF-8 is read as Windows-1252, which is what Word and Notepad write by
+    default on Windows, so accented names stay intact instead of turning into '?'.
+    """
+    for bom, codec in (
+        (b"\xef\xbb\xbf", "utf-8-sig"),
+        (b"\xff\xfe\x00\x00", "utf-32"),
+        (b"\x00\x00\xfe\xff", "utf-32"),
+        (b"\xff\xfe", "utf-16"),
+        (b"\xfe\xff", "utf-16"),
+    ):
+        if data.startswith(bom):
+            return data.decode(codec, errors="replace")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
+def _script_name(name: str) -> bool:
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    return (
+        name.lower().endswith((".txt", ".md"))
+        and not name.endswith("/")
+        and "__MACOSX" not in name
+        and not base.startswith("._")
+    )
+
+
+def read_bytes(input_source: str) -> list[tuple[str, bytes]]:
+    """(filename, raw bytes) for every script in a folder or zip, in natural order."""
     if os.path.isdir(input_source):
-        names = [
-            name
-            for name in os.listdir(input_source)
-            if name.lower().endswith((".txt", ".md"))
-            and os.path.isfile(os.path.join(input_source, name))
-        ]
-        names.sort(key=natural_key)
+        names = sorted(
+            (
+                name
+                for name in os.listdir(input_source)
+                if _script_name(name) and os.path.isfile(os.path.join(input_source, name))
+            ),
+            key=natural_key,
+        )
         out = []
         for name in names:
-            with open(os.path.join(input_source, name), encoding="utf-8", errors="replace") as fh:
+            with open(os.path.join(input_source, name), "rb") as fh:
                 out.append((name, fh.read()))
         return out
     if os.path.isfile(input_source) and zipfile.is_zipfile(input_source):
-        with zipfile.ZipFile(input_source) as zf:
-            names = [
-                name
-                for name in zf.namelist()
-                if name.lower().endswith((".txt", ".md"))
-                and not name.endswith("/")
-                and "__MACOSX" not in name
-            ]
-            names.sort(key=natural_key)
-            return [
-                (name, zf.read(name).decode("utf-8", errors="replace"))
-                for name in names
-            ]
-    raise ValueError(f"Input must be a folder or a zip of .txt/.md files: {input_source}")
+        try:
+            with zipfile.ZipFile(input_source) as zf:
+                names = sorted((name for name in zf.namelist() if _script_name(name)), key=natural_key)
+                return [(name, zf.read(name)) for name in names]
+        except (zipfile.BadZipFile, OSError) as exc:
+            raise ValueError("The .zip file is damaged and cannot be opened. Zip the scripts again.") from exc
+    if os.path.isfile(input_source):
+        raise ValueError("The upload is not a .zip file that can be opened. Zip the scripts again.")
+    raise ValueError("No scripts were found. Upload one .zip or one or more .txt files.")
+
+
+def read_input(input_source: str) -> list[tuple[str, str]]:
+    """Return (filename, text) pairs from a folder or zip, in natural order."""
+    out = []
+    for name, data in read_bytes(input_source):
+        text = decode_text(data)
+        if os.path.isdir(input_source):
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        out.append((name, text))
+    return out
 
 
 def _episode_number(content: str, filename: str) -> int:
@@ -128,7 +167,11 @@ def _episode_number(content: str, filename: str) -> int:
     if not match:
         match = re.search(r"(\d+)", filename)
     if not match:
-        raise ValueError(f"Cannot determine episode number from {filename}")
+        name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+        raise ValueError(
+            f"Canon can't tell which episode {name} is. Put 'EPISODE NUMBER: Episode 1' at the "
+            "top of the file, or the number in its name (episode-001.txt)."
+        )
     return int(match.group(1))
 
 
@@ -280,7 +323,10 @@ def parse_episode_text(content: str, filename: str = "") -> tuple[Episode, int, 
 def parse_show(input_source: str, title: str | None = None) -> Show:
     files = read_input(input_source)
     if not files:
-        raise ValueError(f"No .txt or .md screenplays found in {input_source}")
+        raise ValueError(
+            "No script files were found in the upload. Canon reads .txt files, one episode each."
+        )
+    first_file: dict[int, str] = {}
 
     episodes: list[Episode] = []
     anomalies: list[str] = []
@@ -291,8 +337,12 @@ def parse_show(input_source: str, title: str | None = None) -> Show:
     for filename, content in files:
         episode, missing, lines, problems = parse_episode_text(content, filename)
         if episode.num in seen:
-            raise ValueError(f"Duplicate episode number {episode.num} ({filename})")
+            raise ValueError(
+                f"Two files are both episode {episode.num}: {first_file[episode.num]} and "
+                f"{filename}. Remove one, or fix its EPISODE NUMBER line."
+            )
         seen.add(episode.num)
+        first_file[episode.num] = filename
         episodes.append(episode)
         anomalies.extend(problems)
         unconsumed += missing

@@ -72,12 +72,23 @@ def describe(exc: BaseException) -> ErrorInfo:
             detail,
         )
     if isinstance(exc, ValueError):
+        text = str(exc)
+        if any(word in text.lower() for word in ("episode", "script", ".zip", "upload", "file")):
+            return ErrorInfo(
+                "Canon could not read the scripts",
+                text,
+                _hints(
+                    "Upload the episode scripts: one .zip, or one .txt per episode.",
+                    "Press Try the sample now on Home to see the format Canon reads.",
+                ),
+                "",
+            )
         return ErrorInfo(
             "Canon could not start",
-            str(exc),
+            text,
             _hints(
-                "For Custom, use provider/name, for example openai/your-model.",
                 "Check the model choice and try again.",
+                "Or choose Code only to check without a model.",
             ),
             "",
         )

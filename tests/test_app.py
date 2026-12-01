@@ -562,3 +562,46 @@ def test_code_only_hides_the_model_choice():
     assert not [r for r in at.radio if r.key == "model_choice"]
     at.radio(key="method").set_value("Code + AI").run()
     assert [r for r in at.radio if r.key == "model_choice"]
+
+
+def test_when_the_ai_fails_mid_check_the_code_only_results_show_with_a_note(monkeypatch):
+    import canon.pipeline as pipeline
+    from canon import llm
+
+    real_run = pipeline.run
+
+    def flaky(input_source, out_dir, **kwargs):
+        if kwargs.get("no_model"):
+            return real_run(input_source, out_dir, **kwargs)
+        raise llm.LLMFailed(
+            "Gemini returned HTTP 429.", kind="quota", hint="Wait for the quota to reset.",
+        )
+
+    monkeypatch.setattr("canon.pipeline.run", flaky)
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="method").set_value("Code + AI").run()
+    at.radio(key="model_choice").set_value("Gemini")
+    at.button(key="run_button").click().run()
+
+    assert not at.exception
+    assert not at.error
+    assert at.session_state["canon_run"]["checker"] == "Code only (AI stopped)"
+    warning = " ".join(w.value for w in at.warning)
+    assert "The AI stopped" in warning and "Code only results" in warning
+    assert any(m.label == "Issues" for m in at.metric)
+
+
+
+def test_files_without_scenes_get_a_warning_not_silence(monkeypatch):
+    from canon.models import Episode, Show
+
+    # The app's own read of the input (for the summary line) finds no scenes.
+    monkeypatch.setattr("canon.parse.parse_show", lambda *a, **k: Show(title="x", episodes=[Episode(num=1)]))
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="method").set_value("Code only")
+    at.button(key="run_button").click().run()
+
+    assert not at.exception
+    assert any("found no scenes or spoken lines" in w.value for w in at.warning)

@@ -8,16 +8,14 @@ it becomes the chosen one, except rows set to false.
 
 import difflib
 import json
-import os
 import re
 import shutil
-import zipfile
 from pathlib import Path
 
 from .doctor import fix_label
 from .edits import match_case, word_spans
 from .models import Edit, Finding, NameGroup, SpeakerGroup
-from .parse import BEAT, HEADING_SEP, SCENE, SFX_TAGS, _episode_number, natural_key, sec
+from .parse import BEAT, HEADING_SEP, SCENE, SFX_TAGS, _episode_number, decode_text, read_bytes, sec
 
 LOGLINE = re.compile(r"EPISODE LOGLINE:\s*(.+)", re.IGNORECASE)
 NOTES = re.compile(r"CONTINUITY NOTES:\s*(.+)", re.IGNORECASE)
@@ -31,27 +29,12 @@ class PatchError(ValueError):
 
 
 def read_raw(input_source: str) -> list[tuple[str, str]]:
-    """(name, text) pairs like parse.read_input, but with line endings exactly as written."""
-    if os.path.isdir(input_source):
-        names = sorted(
-            (n for n in os.listdir(input_source)
-             if n.lower().endswith((".txt", ".md")) and os.path.isfile(os.path.join(input_source, n))),
-            key=natural_key,
-        )
-        out = []
-        for name in names:
-            with open(os.path.join(input_source, name), encoding="utf-8", errors="replace", newline="") as fh:
-                out.append((name, fh.read()))
-        return out
-    if os.path.isfile(input_source) and zipfile.is_zipfile(input_source):
-        with zipfile.ZipFile(input_source) as zf:
-            names = sorted(
-                (n for n in zf.namelist()
-                 if n.lower().endswith((".txt", ".md")) and not n.endswith("/") and "__MACOSX" not in n),
-                key=natural_key,
-            )
-            return [(n, zf.read(n).decode("utf-8", errors="replace")) for n in names]
-    raise PatchError(f"Input must be a folder or a zip of .txt/.md files: {input_source}")
+    """(name, text) pairs like parse.read_input (same files, same decoding), but with line
+    endings exactly as written."""
+    try:
+        return [(name, decode_text(data)) for name, data in read_bytes(input_source)]
+    except ValueError as exc:
+        raise PatchError(str(exc)) from exc
 
 
 def _trimmed(start: int, end: int, text: str) -> tuple[int, int]:

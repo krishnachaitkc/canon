@@ -787,25 +787,42 @@ def _start_run(
         if api_key_env:
             os.environ.pop(api_key_env, None)
 
+    if problem is None and not result["manifest"].get("complete"):
+        manifest = result["manifest"]
+        problem = ErrorInfo(
+            manifest.get("error_title") or "The run did not finish",
+            manifest.get("error") or "The run stopped before it finished.",
+            tuple(
+                manifest.get("error_hints")
+                or ("Run Canon again. Finished model calls are cached, so a retry skips them.",)
+            ),
+            manifest.get("error_detail") or "",
+        )
+
+    ai_warning = ""
+    if problem is not None and model_choice != "No AI":
+        # Never end a check on an error because the AI failed: fall back to Code only, which
+        # needs no network, and say what happened. Finished AI answers stay cached.
+        fallback_dir = tempfile.mkdtemp(prefix="canon_run_")
+        try:
+            with RUN_LOCK:
+                fallback = run(input_path, fallback_dir, no_model=True)
+        except Exception:
+            fallback = None
+        if fallback is not None and fallback["manifest"].get("complete"):
+            result, out_dir = fallback, fallback_dir
+            ai_warning = (
+                f"The AI stopped ({problem.title.rstrip('.')}: {problem.cause.rstrip('.')}). "
+                "These are the Code only results. Finished AI answers are saved, so pressing "
+                "Check script again resumes the AI where it stopped."
+            )
+            checker = "Code only (AI stopped)"
+            problem = None
     if problem is not None:
         _fail(problem)
         return False
-    if not result["manifest"].get("complete"):
-        manifest = result["manifest"]
-        _fail(
-            ErrorInfo(
-                manifest.get("error_title") or "The run did not finish",
-                manifest.get("error") or "The run stopped before it finished.",
-                tuple(
-                    manifest.get("error_hints")
-                    or ("Run Canon again. Finished model calls are cached, so a retry skips them.",)
-                ),
-                manifest.get("error_detail") or "",
-            )
-        )
-        return False
 
-    input_stats = ""
+    input_stats, input_warning = "", ""
     try:
         show = parse_show(input_path)
         scenes = sum(len(episode.scenes) for episode in show.episodes)
@@ -817,6 +834,11 @@ def _start_run(
         )
         if show.unconsumed_lines:
             input_stats += f" {show.unconsumed_lines} lines were not understood."
+        if not scenes or not spoken:
+            input_warning = (
+                "Canon found no scenes or spoken lines in these files, so there was little to "
+                "check. Are they episode scripts in the same format as the sample show?"
+            )
     except Exception:
         input_stats = f"Read {int(result['manifest'].get('counts', {}).get('episodes', 0))} episodes."
 
@@ -830,6 +852,8 @@ def _start_run(
         "label": label,
         "checker": checker or model_choice,
         "input_stats": input_stats,
+        "ai_warning": ai_warning,
+        "input_warning": input_warning,
     }
     _go("Review")
     return True
@@ -1390,6 +1414,10 @@ def _review(state: dict) -> None:
     ):
         column.metric(label, value)
 
+    if state.get("ai_warning"):
+        st.warning(state["ai_warning"])
+    if state.get("input_warning"):
+        st.warning(state["input_warning"])
     if state.get("input_stats"):
         st.caption(state["input_stats"])
     totals = run_totals(state["manifest"])
