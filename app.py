@@ -57,11 +57,18 @@ SAMPLE = ROOT / "samples" / "ravenscar"
 RUN_LOCK = threading.Lock()
 _RUN_SLOT = None  # a main-page placeholder for the run's progress, set by main()
 PAGES = ["Home", "Review", "Download"]
-METHODS = ["Code only", "Code + AI"]
+METHODS = ["Code only", "Code + AI", "AI only"]
 METHOD_CAPTIONS = [
     "Instant · free · sends nothing",
     "Code finds, AI judges",
+    "Whole script in one AI prompt · a list, no fixes",
 ]
+AI_ONLY_NOTE = (
+    "AI only sends the whole script in one prompt and asks for the mistakes. It returns a "
+    "list, not fixes: it does not point at exact places, so nothing can be changed in one "
+    "click. In my test on the 50-episode pack (Gemini Flash-Lite), it found 4 of the 24 known "
+    "mistakes. Compare with Code + AI."
+)
 MODEL_CHOICES = ["Gemini", "My AI key"]
 MODEL_ALIASES = {
     "No AI": "Code only",
@@ -78,6 +85,7 @@ HOME_LINE = (
     "hear and see. Run it before you generate."
 )
 STAGE_WORDS = {
+    "baseline": "AI is reading the whole script",
     "names": "AI is checking names",
     "speakers": "AI is checking speaker labels",
     "spelling": "AI is checking spoken spelling",
@@ -705,8 +713,10 @@ def _start_run(
     checker: str | None = None,
     notice: str = "",
     fresh: bool = False,
+    method: str = "Code + AI",
 ) -> bool:
     api_key = (api_key or "").strip()
+    ai_only = method == "AI only" and model_choice != "No AI"
     try:
         kwargs = model_kwargs(model_choice, custom_route, custom_base, reasoning)
     except ValueError as exc:
@@ -753,6 +763,8 @@ def _start_run(
     try:
         if model_choice == "No AI":
             status_label = "Checking the script (code only)..."
+        elif ai_only:
+            status_label = f"Asking {checker or model_choice} about the whole script in one prompt..."
         else:
             status_label = f"Checking the script with {checker or model_choice}..."
         slot = _RUN_SLOT.container() if _RUN_SLOT is not None else st.container()
@@ -795,7 +807,10 @@ def _start_run(
                 with RUN_LOCK:
                     llm.READ_CACHE = not fresh
                     try:
-                        result = run(input_path, out_dir, api_key_env=api_key_env, **kwargs)
+                        if ai_only:
+                            result = _ai_only_run(input_path, out_dir, kwargs, api_key_env)
+                        else:
+                            result = run(input_path, out_dir, api_key_env=api_key_env, **kwargs)
                     finally:
                         llm.READ_CACHE = True
             finally:
@@ -1140,11 +1155,19 @@ def _sidebar() -> None:
             if go:
                 _start_run(
                     input_mode, uploads, model_choice, custom_route, custom_base, api_key,
-                    reasoning, checker=checker, notice=notice, fresh=fresh,
+                    reasoning, checker=checker, notice=notice, fresh=fresh, method=method,
                 )
 
         state = st.session_state.get("canon_run")
-        if state and state.get("manifest", {}).get("complete"):
+        if state and state.get("result", {}).get("ai_only"):
+            st.divider()
+            found = len(state["result"]["ai_only"]["findings"])
+            st.caption(f"✓ {state.get('label', 'Sample show')} · AI only · {state.get('checker', '')} · {found} found")
+            if st.button("Clear", key="clear_ai_only"):
+                st.session_state["canon_run"] = None
+                st.session_state["canon_error"] = None
+                _go("Home")
+        elif state and state.get("manifest", {}).get("complete"):
             cards = build_cards(state["result"])
             fix = _fix_map(state["run_id"])
             hand = _hand_map(state["run_id"])
@@ -1461,6 +1484,65 @@ def _visible_cards(cards: list, query: str, kinds: list[str], hide: bool, fix: d
     return shown
 
 
+def _ai_only_run(input_path: str, out_dir: str, kwargs: dict, api_key_env: str | None) -> dict:
+    from canon.ai_only import ask_whole_show
+
+    answer = ask_whole_show(
+        input_path, kwargs["model"], kwargs.get("base_url"), api_key_env, run_dir=out_dir
+    )
+    manifest = {
+        "complete": True,
+        "mode": "ai_only",
+        "model": [answer["model"]],
+        "counts": {"episodes": 0},
+    }
+    return {"manifest": manifest, "ai_only": answer, "findings": []}
+
+
+def _ai_only_review(state: dict) -> None:
+    from canon.ai_only import rows
+
+    answer = state["result"]["ai_only"]
+    table = rows(answer)
+    if state.get("ai_warning"):
+        st.warning(state["ai_warning"])
+    if state.get("input_stats"):
+        st.caption(state["input_stats"])
+    cost = "unknown" if answer.get("cost_usd") is None else f"${float(answer['cost_usd']):.4f}"
+    reused = " (saved answer reused)" if answer.get("cached") else ""
+    st.caption(
+        f"AI only · {friendly_model(answer['model'])} · 1 prompt of about "
+        f"{answer['prompt_tokens_estimate']:,} tokens · {answer['seconds']}s · cost {cost}{reused}"
+    )
+    st.info(AI_ONLY_NOTE)
+    st.metric("Mistakes the AI listed", len(table))
+    if table:
+        st.dataframe(table, hide_index=True, width="stretch")
+    else:
+        st.write("The AI listed no mistakes.")
+
+
+def _ai_only_download(state: dict) -> None:
+    from canon.ai_only import rows
+
+    table = rows(state["result"]["ai_only"])
+    st.subheader("Download")
+    st.write("AI only gives a list, not fixes, so there is no fixed script to download.")
+    buffer = io.StringIO()
+    writer = csv.DictWriter(
+        buffer, fieldnames=["Kind", "Episode", "Scene", "Found", "AI suggests", "Why (AI)"]
+    )
+    writer.writeheader()
+    writer.writerows(table)
+    st.download_button(
+        "⬇ Download the AI's list (.csv)",
+        buffer.getvalue().encode("utf-8"),
+        file_name="ai_only_list.csv",
+        mime="text/csv",
+        key="dl_ai_only",
+    )
+
+
 def _review(state: dict) -> None:
     result = state["result"]
     run_id = state["run_id"]
@@ -1722,6 +1804,11 @@ def main() -> None:
         _home()
     elif not state:
         _empty_state(page)
+    elif state.get("result", {}).get("ai_only"):
+        if page == "Review":
+            _ai_only_review(state)
+        else:
+            _ai_only_download(state)
     elif page == "Review":
         _review(state)
     else:
