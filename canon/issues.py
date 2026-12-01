@@ -42,11 +42,8 @@ LANE_TITLES = {
 }
 LANE_RULES = {
     "ready": "Canon is sure and can change these for you. One click: Fix all ready.",
-    "check": "Canon can change these, but no AI confirmed them. Read each card, then press Fix.",
-    "hand": (
-        "Canon can't change these for you (building names, a person hidden on purpose). "
-        "Read, decide, edit your script."
-    ),
+    "check": "A fix is ready, but one wrong change here would end up in the final episode. Read each card, then press Fix.",
+    "hand": "Only you know the story here, so Canon leaves these to you. Read each card, decide, then edit your script.",
 }
 HOW_FOUND = {
     "rule": "Rule",

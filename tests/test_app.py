@@ -267,8 +267,8 @@ def test_the_app_runs_the_sample_offline_and_shows_cards_and_metrics():
     assert "**Ready to fix:**" not in shown
     shown = " ".join(item.value for item in at.caption)
     assert "Canon is sure and can change these for you. One click: Fix all ready." in shown
-    assert "Canon can change these, but no AI confirmed them. Read each card, then press Fix." in shown
-    assert "Canon can't change these for you (building names, a person hidden on purpose)" in shown
+    assert "A fix is ready, but one wrong change here would end up in the final episode. Read each card, then press Fix." in shown
+    assert "Only you know the story here, so Canon leaves these to you. Read each card, decide, then edit your script." in shown
     assert any(value.startswith("Ready 0 of") for value in (item.value for item in at.caption))
     assert len([button for button in at.button if button.label == "Details"]) == len(cards)
     shown = " ".join(markdown.value for markdown in at.markdown)
