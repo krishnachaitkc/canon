@@ -7,6 +7,7 @@ and `key_warning` are pure (or filesystem-only) so tests cover them without a br
 from __future__ import annotations
 
 import csv
+import functools
 import hashlib
 import io
 import json
@@ -57,7 +58,13 @@ SAMPLE = ROOT / "samples" / "ravenscar"
 RUN_LOCK = threading.Lock()
 _RUN_SLOT = None  # a main-page placeholder for the run's progress, set by main()
 PAGES = ["Home", "Review", "Download"]
-MODEL_CHOICES = ["No AI", "Gemini", "My AI key"]
+METHODS = ["Code only", "Code + AI", "AI only"]
+METHOD_CAPTIONS = [
+    "Instant · free · sends nothing",
+    "Best · code finds, AI judges, code double-checks",
+    "Whole script in one AI prompt · a list, no fixes",
+]
+MODEL_CHOICES = ["Gemini", "My AI key"]
 MODEL_ALIASES = {
     "No AI": "Code only",
     "Gemini": "Gemini free",
@@ -67,12 +74,13 @@ MODEL_ALIASES = {
 HAND_OPTIONS = ["I'll fix it by hand", "Not a problem"]
 HAND_VALUES = {"I'll fix it by hand": "by_hand", "Not a problem": "not_a_problem"}
 KIND_BY_LABEL = {label: kind for kind, label in KIND_TITLES.items()}
-PRIVACY_LINE = "Files go only to the AI you choose. No AI sends nothing."
+PRIVACY_LINE = "Files go only to the AI you choose. Code only sends nothing."
 HOME_LINE = (
     "Canon finds script mistakes that AI voice and video would turn into errors viewers "
     "hear and see. Run it before you generate."
 )
 STAGE_WORDS = {
+    "baseline": "AI is reading the whole script",
     "names": "AI is checking names",
     "speakers": "AI is checking speaker labels",
     "spelling": "AI is checking spoken spelling",
@@ -98,10 +106,15 @@ KEY_HELP = {
     ),
 }
 MODEL_CAPTIONS = [
-    "Instant · free · sends nothing",
-    "Free · about 1 min per 50 episodes",
+    "Free · server key",
     "Paste any AI key · Canon connects it",
 ]
+AI_ONLY_NOTE = (
+    "AI only sends the whole script in one prompt and asks for the mistakes. It returns a "
+    "list, not fixes: it does not point at exact places, so nothing can be changed in one "
+    "click. In my test on the 50-episode pack (Gemini Flash-Lite), it found 4 of the 24 known "
+    "mistakes. Compare with Code + AI."
+)
 EXTRA_HELP = (
     "Only needed for a private company gateway: paste its address (URL), or the whole Python "
     "or curl example you were given. Canon reads the address and model name from it."
@@ -617,11 +630,32 @@ def _clock(start: str) -> str:
         return str(start or "")
 
 
+JOIN_WHERE = re.compile(r"^E(\d+) S(\d+)\s*->\s*E(\d+) S(\d+)$")
+TIME_AT = re.compile(r"^E(\d+)\.S(\d+)\.time$")
+
+
+def _changed_heading(finding) -> tuple[str, str, str] | None:
+    """For a time-of-day fix: ('Ep 11 scene 1', that scene's full heading, 'cut Ep 10 → Ep 11')."""
+    edit, where = finding.edit, JOIN_WHERE.match(str(finding.where or ""))
+    target = TIME_AT.match(edit.at) if edit is not None else None
+    parts = str(finding.context or "").split(" | ")
+    if not (where and target and len(parts) == 2):
+        return None
+    ep, num = int(target.group(1)), int(target.group(2))
+    later = (ep, num) == (int(where.group(3)), int(where.group(4)))
+    cut = f"cut Ep {int(where.group(1))} → Ep {int(where.group(3))}"
+    return f"Ep {ep} scene {num}", parts[1] if later else parts[0], cut
+
+
 def _place_line(finding) -> str:
     """One place in plain words: episode, time, where it shows up, then the change."""
     where = WHERE_PLAIN[SEVERITY_WHERE.get(finding.severity, "notes")]
     head = f"**Ep {finding.ep} · {_clock(finding.start)}** · {where}"
     edit = finding.edit
+    changed = _changed_heading(finding) if finding.detector == "joins" else None
+    if changed is not None:
+        scene, heading, cut = changed
+        return f"**{scene}** heading ({cut}) — {_before_after(heading, edit.old, edit.new, limit=160)}"
     if finding.detector == "speakers" and edit is not None:
         line = _cut(str(finding.context or "").strip().strip('"“”').strip(), 70)
         body = f"~~{_md(edit.old)}~~ **{_md(edit.new)}**: “{_md(line)}”"
@@ -667,8 +701,10 @@ def _start_run(
     api_key: str,
     reasoning: str = "auto",
     checker: str | None = None,
+    method: str = "Code + AI",
 ) -> bool:
     api_key = (api_key or "").strip()
+    ai_only = method == "AI only" and model_choice != "No AI"
     try:
         kwargs = model_kwargs(model_choice, custom_route, custom_base, reasoning)
     except ValueError as exc:
@@ -713,11 +749,12 @@ def _start_run(
     problem = None
     started = time.time()
     try:
-        status_label = (
-            "Checking the script (no AI)..."
-            if model_choice == "No AI"
-            else f"Checking the script with {checker or model_choice}..."
-        )
+        if model_choice == "No AI":
+            status_label = "Checking the script (no AI)..."
+        elif ai_only:
+            status_label = f"Asking {checker or model_choice} about the whole script in one prompt..."
+        else:
+            status_label = f"Checking the script with {checker or model_choice}..."
         slot = _RUN_SLOT.container() if _RUN_SLOT is not None else st.container()
         with slot, st.status(status_label, expanded=True) as box:
             st.caption("Please don't click anything until it finishes: a click restarts the page and stops the check.")
@@ -751,7 +788,10 @@ def _start_run(
             _set_progress(progress)
             try:
                 with RUN_LOCK:
-                    result = run(input_path, out_dir, api_key_env=api_key_env, **kwargs)
+                    if ai_only:
+                        result = _ai_only_run(input_path, out_dir, kwargs, api_key_env)
+                    else:
+                        result = run(input_path, out_dir, api_key_env=api_key_env, **kwargs)
             finally:
                 _set_progress(None)
             box.update(
@@ -887,7 +927,7 @@ def _connect_error(conn: dict | None) -> ErrorInfo:
         (
             "Check the key was pasted whole, with no spaces.",
             "For a company gateway, paste its URL or code example under 'Given a URL or code example?'.",
-            "Or choose No AI to check without a model.",
+            "Or choose Code only to check without a model.",
         ),
         conn.get("test", ""),
     )
@@ -949,14 +989,24 @@ def _sidebar() -> None:
         with st.popover("What files work?"):
             _files_help()
 
-        st.markdown("**2 Check with**")
-        model_choice = st.radio(
-            "Check with",
-            MODEL_CHOICES,
-            captions=MODEL_CAPTIONS,
-            key="model_choice",
+        st.markdown("**2 How to check**")
+        method = st.radio(
+            "How to check",
+            METHODS,
+            captions=METHOD_CAPTIONS,
+            key="method",
             label_visibility="collapsed",
         )
+        model_choice = "No AI"
+        if method != "Code only":
+            st.markdown("**3 AI model**")
+            model_choice = st.radio(
+                "AI model",
+                MODEL_CHOICES,
+                captions=MODEL_CAPTIONS,
+                key="model_choice",
+                label_visibility="collapsed",
+            )
         custom_route, custom_base, api_key, reasoning = "", "", "", "auto"
         extra, probe = "", True
         if model_choice != "No AI":
@@ -995,7 +1045,7 @@ def _sidebar() -> None:
             st.caption(SLOW_MODEL_NOTE)
 
         if st.button("Check script", key="run_button", type="primary", width="stretch"):
-            checker = model_choice
+            checker = "Code only" if model_choice == "No AI" else model_choice
             go = True
             if model_choice == "My AI key":
                 # No Connect pressed (or it failed): connect now, with the tiny test call, so a
@@ -1014,18 +1064,26 @@ def _sidebar() -> None:
             if go:
                 _start_run(
                     input_mode, uploads, model_choice, custom_route, custom_base, api_key,
-                    reasoning, checker=checker,
+                    reasoning, checker=checker, method=method,
                 )
 
         state = st.session_state.get("canon_run")
-        if state and state.get("manifest", {}).get("complete"):
+        if state and state.get("result", {}).get("ai_only"):
+            st.divider()
+            found = len(state["result"]["ai_only"]["findings"])
+            st.caption(f"✓ {state.get('label', 'Sample show')} · AI only · {state.get('checker', '')} · {found} found")
+            if st.button("Clear", key="clear_ai_only"):
+                st.session_state["canon_run"] = None
+                st.session_state["canon_error"] = None
+                _go("Home")
+        elif state and state.get("manifest", {}).get("complete"):
             cards = build_cards(state["result"])
             fix = _fix_map(state["run_id"])
             hand = _hand_map(state["run_id"])
             decided = decided_count(cards, fix, hand)
             st.divider()
             st.caption(
-                f"✓ {state.get('label', 'Sample show')} · {state.get('checker', 'No AI')} · "
+                f"✓ {state.get('label', 'Sample show')} · {state.get('checker', 'Code only')} · "
                 f"{len(cards)} issues · {decided} decided"
             )
             if st.button("Clear", key="clear_run"):
@@ -1155,6 +1213,81 @@ def _why_label(card) -> str:
     return "What to do" if card.lane == "hand" else "Why this fix"
 
 
+@functools.lru_cache(maxsize=4)
+def scene_facts(input_path: str) -> dict:
+    """Each scene's heading and its first and last picture, plus each episode's notes."""
+    show = parse_show(input_path)
+    scenes, notes = {}, {}
+
+    def picture(beat) -> dict:
+        kind = {"shot": "camera", "action": "action", "sfx": "sound", "line": beat.speaker or "line"}
+        return {"at": _clock_seconds(beat.start), "who": kind.get(beat.kind, beat.kind), "text": beat.text}
+
+    for episode in show.episodes:
+        notes[str(episode.num)] = episode.continuity
+        for scene in episode.scenes:
+            beats = [b for b in episode.beats if b.scene == scene.num]
+            visual = [b for b in beats if b.kind in ("shot", "action")] or beats
+            scenes[f"{episode.num}:{scene.num}"] = {
+                "heading": scene.heading,
+                "first": picture(visual[0]) if visual else None,
+                "last": picture(visual[-1]) if visual else None,
+            }
+    return {"scenes": scenes, "notes": notes}
+
+
+def _clock_seconds(value: float) -> str:
+    return f"{int(value) // 60}:{int(value) % 60:02d}"
+
+
+HOW_TO_DECIDE = {
+    "time": (
+        "Read the two pictures. If the story goes straight on, the sky must match: press Fix. "
+        "If time passes between them (a new place, a new day), it is not a mistake: leave it."
+    ),
+    "place": (
+        "If it is one building, pick one name and edit the heading. "
+        "If the characters really move somewhere else, it is not a mistake."
+    ),
+}
+
+
+def cut_lines(card, facts: dict) -> list[str]:
+    """Before/after the cut for a time or place card, as markdown lines. Pure."""
+    match = next((JOIN_WHERE.match(str(f.where or "")) for f in card.findings if JOIN_WHERE.match(str(f.where or ""))), None)
+    if match is None:
+        return []
+    ep_a, sc_a, ep_b, sc_b = (int(x) for x in match.groups())
+    before, after = facts["scenes"].get(f"{ep_a}:{sc_a}"), facts["scenes"].get(f"{ep_b}:{sc_b}")
+    if not before or not after:
+        return []
+    lines = [f"**Before the cut** · Ep {ep_a} scene {sc_a} · `{before['heading']}`"]
+    if before["last"]:
+        pic = before["last"]
+        lines.append(f"Last picture ({pic['at']}, {_md(pic['who'])}): {_md(_cut(pic['text'], 220))}")
+    lines.append(f"**After the cut** · Ep {ep_b} scene {sc_b} · `{after['heading']}`")
+    if after["first"]:
+        pic = after["first"]
+        lines.append(f"First picture ({pic['at']}, {_md(pic['who'])}): {_md(_cut(pic['text'], 220))}")
+    notes = facts["notes"].get(str(ep_b), "") if ep_b != ep_a else ""
+    if notes:
+        lines.append(f"**Episode {ep_b} notes:** {_md(_cut(notes, 260))}")
+    return lines
+
+
+def _cut_section(card, state: dict) -> None:
+    if card.kind not in HOW_TO_DECIDE:
+        return
+    try:
+        lines = cut_lines(card, scene_facts(state["input_path"]))
+    except Exception:
+        return
+    if not lines:
+        return
+    st.markdown("  \n".join(lines))
+    st.info(f"**How to decide:** {HOW_TO_DECIDE[card.kind]}")
+
+
 @st.dialog("Details", width="large")
 def _details(card) -> None:
     state = st.session_state.get("canon_run")
@@ -1164,6 +1297,7 @@ def _details(card) -> None:
     st.subheader(card.title)
     st.markdown(f"**Problem:** {card.problem}")
     st.markdown(f"**{_why_label(card)}:** {card.why}")
+    _cut_section(card, state)
 
     if card.options and card.group_id:
         current = st.session_state.get(_spell_key(run_id, card.group_id), card.default)
@@ -1267,6 +1401,62 @@ def _visible_cards(cards: list, query: str, kinds: list[str], hide: bool, fix: d
     return shown
 
 
+def _ai_only_run(input_path: str, out_dir: str, kwargs: dict, api_key_env: str | None) -> dict:
+    from canon.ai_only import ask_whole_show
+
+    answer = ask_whole_show(
+        input_path, kwargs["model"], kwargs.get("base_url"), api_key_env, run_dir=out_dir
+    )
+    manifest = {
+        "complete": True,
+        "mode": "ai_only",
+        "model": [answer["model"]],
+        "counts": {"episodes": 0},
+    }
+    return {"manifest": manifest, "ai_only": answer, "findings": []}
+
+
+def _ai_only_review(state: dict) -> None:
+    from canon.ai_only import rows
+
+    answer = state["result"]["ai_only"]
+    table = rows(answer)
+    if state.get("input_stats"):
+        st.caption(state["input_stats"])
+    cost = "unknown" if answer.get("cost_usd") is None else f"${float(answer['cost_usd']):.4f}"
+    st.caption(
+        f"AI only · {friendly_model(answer['model'])} · 1 prompt of about "
+        f"{answer['prompt_tokens_estimate']:,} tokens · {answer['seconds']}s · cost {cost}"
+    )
+    st.info(AI_ONLY_NOTE)
+    st.metric("Mistakes the AI listed", len(table))
+    if table:
+        st.dataframe(table, hide_index=True, width="stretch")
+    else:
+        st.write("The AI listed no mistakes.")
+
+
+def _ai_only_download(state: dict) -> None:
+    from canon.ai_only import rows
+
+    table = rows(state["result"]["ai_only"])
+    st.subheader("Download")
+    st.write("AI only gives a list, not fixes, so there is no fixed script to download.")
+    buffer = io.StringIO()
+    writer = csv.DictWriter(
+        buffer, fieldnames=["Kind", "Episode", "Scene", "Found", "AI suggests", "Why (AI)"]
+    )
+    writer.writeheader()
+    writer.writerows(table)
+    st.download_button(
+        "⬇ Download the AI's list (.csv)",
+        buffer.getvalue().encode("utf-8"),
+        file_name="ai_only_list.csv",
+        mime="text/csv",
+        key="dl_ai_only",
+    )
+
+
 def _review(state: dict) -> None:
     result = state["result"]
     run_id = state["run_id"]
@@ -1292,7 +1482,7 @@ def _review(state: dict) -> None:
         st.caption(state["input_stats"])
     totals = run_totals(state["manifest"])
     if totals["model"] == "code only":
-        st.caption("Checked with No AI: nothing was sent anywhere. Cost $0.")
+        st.caption("Checked with Code only: nothing was sent anywhere. Cost $0.")
     elif str(totals["model"]).startswith("fake/"):
         st.caption("Checked with AI answers recorded earlier for this sample. Cost $0.")
     else:
@@ -1526,6 +1716,11 @@ def main() -> None:
         _home()
     elif not state:
         _empty_state(page)
+    elif state.get("result", {}).get("ai_only"):
+        if page == "Review":
+            _ai_only_review(state)
+        else:
+            _ai_only_download(state)
     elif page == "Review":
         _review(state)
     else:

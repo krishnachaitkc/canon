@@ -293,11 +293,12 @@ def judge_names(
 
     by_id = {candidate.id: candidate for candidate in candidates}
     jobs = [(cid, attempt) for cid in sorted(by_id) for attempt in range(1, NAME_TRIES + 1)]
-    answers = llm.run_many("names", jobs, one, spec.workers())
+    answers = llm.run_many("names", jobs, one, spec.workers(), enough=_agreed_names)
     groups, apart, checks = [], [], []
     for candidate in candidates:
         _, display_to_key = prompts[candidate.id]
-        outcomes = [answers[(candidate.id, a)] for a in range(1, NAME_TRIES + 1)]
+        # A try left out because two others already agreed is simply not counted.
+        outcomes = [answers.get((candidate.id, a), (None, None)) for a in range(1, NAME_TRIES + 1)]
         tries = [out for out, _ in outcomes if out is not None]
         failures = [exc for out, exc in outcomes if out is None and exc is not None]
         need = NAME_TRIES // 2 + 1
@@ -365,6 +366,31 @@ def judge_names(
 
 NAME_TRIES = 3
 FATAL_KINDS = {"auth", "config", "balance"}
+
+
+def _pairs(out: NamesOut) -> frozenset:
+    """The spelling pairs one answer puts together: what the majority vote counts."""
+    pairs = set()
+    for g in out.groups:
+        if g.same_entity and len(g.spellings) >= 2:
+            names = sorted(g.spellings)
+            pairs |= {(a, b) for i, a in enumerate(names) for b in names[i + 1:]}
+    return frozenset(pairs)
+
+
+def _agreed_names(results: dict) -> set:
+    """Jobs no longer needed: once two tries for a name give the same pairs, the vote is
+    decided (pairs need 2 of 3 votes), so the third try cannot change the result."""
+    by_cid: dict[str, Counter] = defaultdict(Counter)
+    for (cid, _attempt), (out, _exc) in results.items():
+        if out is not None:
+            by_cid[cid][_pairs(out)] += 1
+    return {
+        (cid, attempt)
+        for cid, votes in by_cid.items()
+        if votes and max(votes.values()) >= 2
+        for attempt in range(1, NAME_TRIES + 1)
+    }
 
 
 def majority(tries: list[NamesOut], spellings: list[str]) -> NamesOut:

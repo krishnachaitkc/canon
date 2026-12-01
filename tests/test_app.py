@@ -85,6 +85,7 @@ def test_a_bad_key_is_shown_as_a_readable_card(monkeypatch):
     monkeypatch.setattr("canon.pipeline.run", bad_key)
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="method").set_value("Code + AI").run()
     at.radio(key="model_choice").set_value("Gemini")
     at.button(key="run_button").click().run()
 
@@ -177,7 +178,7 @@ def test_friendly_model_names_hide_the_route():
 def test_the_input_line_counts_spoken_lines():
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
-    at.radio(key="model_choice").set_value("No AI")
+    at.radio(key="method").set_value("Code only")
     at.button(key="run_button").click().run()
 
     show = parse_show(SAMPLE)
@@ -198,7 +199,7 @@ def test_the_app_survives_a_build_without_progress_reporting(monkeypatch):
 
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
-    at.radio(key="model_choice").set_value("No AI")
+    at.radio(key="method").set_value("Code only")
     at.button(key="run_button").click().run()
 
     assert not at.exception
@@ -242,7 +243,7 @@ def test_the_home_page_offers_the_one_click_sample():
 def test_the_app_runs_the_sample_offline_and_shows_cards_and_metrics():
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
-    at.radio(key="model_choice").set_value("No AI")
+    at.radio(key="method").set_value("Code only")
     at.button(key="run_button").click().run()
 
     assert not at.exception
@@ -277,7 +278,7 @@ def test_the_app_runs_the_sample_offline_and_shows_cards_and_metrics():
 def test_the_download_page_makes_the_fixed_zip():
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
-    at.radio(key="model_choice").set_value("No AI")
+    at.radio(key="method").set_value("Code only")
     at.button(key="run_button").click().run()
     run_id = at.session_state["canon_run"]["run_id"]
 
@@ -328,7 +329,7 @@ def test_the_download_page_has_one_summary_row_per_issue():
 def test_details_dialog_keeps_decisions_when_it_closes():
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
-    at.radio(key="model_choice").set_value("No AI")
+    at.radio(key="method").set_value("Code only")
     at.button(key="run_button").click().run()
     run_id = at.session_state["canon_run"]["run_id"]
 
@@ -358,7 +359,7 @@ def test_details_dialog_keeps_decisions_when_it_closes():
 def test_clear_all_and_a_new_check_clear_the_decisions():
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
-    at.radio(key="model_choice").set_value("No AI")
+    at.radio(key="method").set_value("Code only")
     at.button(key="run_button").click().run()
     old_run = at.session_state["canon_run"]["run_id"]
 
@@ -430,6 +431,7 @@ def test_clock_shows_minutes_and_seconds():
 def test_my_ai_key_without_a_key_asks_for_one_and_does_not_run():
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="method").set_value("Code + AI").run()
     at.radio(key="model_choice").set_value("My AI key").run()
     at.button(key="run_button").click().run()
 
@@ -454,6 +456,7 @@ def test_my_ai_key_connects_and_the_review_says_what_the_ai_changed(monkeypatch)
     monkeypatch.setattr("canon.__main__.check_model", lambda *a, **k: (True, "OK in 0.1s"))
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="method").set_value("Code + AI").run()
     at.radio(key="model_choice").set_value("My AI key").run()
     at.text_input(key="api_key").set_value("sk-test").run()
     at.button(key="run_button").click().run()
@@ -516,10 +519,11 @@ def test_a_failed_connection_clears_old_results_instead_of_showing_them(monkeypa
     )
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     at.radio(key="input_mode").set_value("Sample show")
-    at.radio(key="model_choice").set_value("No AI")
+    at.radio(key="method").set_value("Code only")
     at.button(key="run_button").click().run()
     assert at.session_state["canon_run"]
 
+    at.radio(key="method").set_value("Code + AI").run()
     at.radio(key="model_choice").set_value("My AI key").run()
     at.text_input(key="api_key").set_value("sk-wrong")
     at.button(key="run_button").click().run()
@@ -530,3 +534,60 @@ def test_a_failed_connection_clears_old_results_instead_of_showing_them(monkeypa
     assert "Canon could not connect to your AI" in shown
     assert "DeepSeek did not accept" in shown
     assert not any(value.startswith("Ready to fix") for value in (item.value for item in at.subheader))
+
+
+def test_details_for_a_time_card_show_both_scenes_and_the_heading_that_changes():
+    from canon.pipeline import run as run_canon
+
+    import tempfile
+
+    result = run_canon(str(SAMPLE), tempfile.mkdtemp(), model="fake/recorded")
+    time_card = next(c for c in build_cards(result) if c.kind == "time")
+    facts = canon_app.scene_facts(str(SAMPLE))
+    lines = canon_app.cut_lines(time_card, facts)
+
+    assert lines[0].startswith("**Before the cut** · Ep 1 scene 2")
+    assert any(line.startswith("**After the cut** · Ep 2 scene 1") for line in lines)
+    assert any(line.startswith("**Episode 2 notes:**") for line in lines)
+    fix = next(f for f in time_card.findings if f.edit)
+    box = canon_app._place_line(fix)
+    assert box.startswith("**Ep 2 scene 1** heading (cut Ep 1 → Ep 2)")
+    assert "~~DAY~~ **NIGHT**" in box
+
+
+def test_ai_only_shows_a_list_and_offers_no_fixed_scripts(monkeypatch):
+    import canon.ai_only as ai_only
+
+    def fake(input_source, model, base_url=None, api_key_env=None, run_dir=None):
+        return {
+            "findings": [{"detector": "names", "ep": 2, "scene": 1, "found": "Thorn", "suggestion": "Thorne", "context": "x"}],
+            "model": model, "seconds": 1.0, "calls": 1, "cached": 0, "cost_usd": 0.0,
+            "prompt_tokens_estimate": 2860,
+        }
+
+    monkeypatch.setattr(ai_only, "ask_whole_show", fake)
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="method").set_value("AI only").run()
+    at.radio(key="model_choice").set_value("Gemini")
+    at.button(key="run_button").click().run()
+
+    assert not at.exception
+    assert not at.error
+    assert [(m.label, m.value) for m in at.metric] == [("Mistakes the AI listed", "1")]
+    assert any("a list, not fixes" in item.value for item in at.info)
+    assert at.dataframe[0].value["Found"].tolist() == ["Thorn"]
+
+    at.segmented_control(key="page").set_value("Download").run()
+    assert not at.exception
+    labels = [b.label for b in at.button]
+    assert "Make fixed scripts" not in labels
+    assert any("no fixed script" in md.value for md in at.markdown)
+
+
+def test_code_only_hides_the_model_choice():
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    at.radio(key="method").set_value("Code only").run()
+    assert not [r for r in at.radio if r.key == "model_choice"]
+    at.radio(key="method").set_value("Code + AI").run()
+    assert [r for r in at.radio if r.key == "model_choice"]

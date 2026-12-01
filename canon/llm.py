@@ -1000,28 +1000,42 @@ def generate(
 HEARTBEAT = 2.0  # seconds between progress reports while the model is still thinking
 
 
-def run_many(stage: str, items: list, fn, workers: int) -> dict:
+def run_many(stage: str, items: list, fn, workers: int, enough=None) -> dict:
     """Run fn over items in parallel. Progress is reported on every answer and, while
-    waiting, every HEARTBEAT seconds, so a long reasoning call never looks frozen."""
+    waiting, every HEARTBEAT seconds, so a long reasoning call never looks frozen.
+
+    `enough(results)` may return items whose answers are no longer needed (for example the
+    third try once two tries agree). When every item still running is one of those, the run
+    returns without them; their calls finish in the background and only fill the cache.
+    """
     results = {}
     total, done = len(items), 0
     _report(stage, 0, total)
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = {pool.submit(fn, item): item for item in items}
-        pending = set(futures)
-        try:
-            while pending:
-                finished, pending = wait(pending, timeout=HEARTBEAT, return_when=FIRST_COMPLETED)
-                for future in finished:
-                    results[futures[future]] = future.result()
-                    done += 1
-                    _report(stage, done, total)
-                if not finished:
-                    _report(stage, done, total)  # heartbeat: still waiting
-        except BaseException:
-            for future in futures:
-                future.cancel()
-            raise
+    pool = ThreadPoolExecutor(max_workers=max(1, workers))
+    futures = {pool.submit(fn, item): item for item in items}
+    pending = set(futures)
+    try:
+        while pending:
+            finished, pending = wait(pending, timeout=HEARTBEAT, return_when=FIRST_COMPLETED)
+            for future in finished:
+                results[futures[future]] = future.result()
+                done += 1
+                _report(stage, done, total)
+            if not finished:
+                _report(stage, done, total)  # heartbeat: still waiting
+            if enough is not None and pending:
+                skip = enough(results)
+                if all(futures[future] in skip for future in pending):
+                    for future in pending:
+                        future.cancel()
+                    _report(stage, total, total)
+                    break
+    except BaseException:
+        for future in futures:
+            future.cancel()
+        raise
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     return results
 
 

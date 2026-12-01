@@ -240,3 +240,29 @@ def test_an_ai_disguise_that_is_only_a_title_becomes_a_rename():
     hooded = by_labels[("HOODED FIGURE", "MARGARET")]
     assert hooded.intentional
     assert not any(row.edit for row in speaker_rows([hooded], show))
+
+
+def test_once_two_name_tries_agree_the_third_cannot_change_the_vote():
+    from canon.judge import NAME_TRIES, NamesOut, _NameGroupOut, _agreed_names, majority
+
+    spellings = ["Ashbury", "Ashburg", "Ashbourne"]
+    split = NamesOut(groups=[
+        _NameGroupOut(spellings=["Ashbury", "Ashburg"], same_entity=True, canonical="Ashbury", confidence="high", reason="a"),
+        _NameGroupOut(spellings=["Ashbourne"], same_entity=False, reason="b"),
+    ])
+    merged = NamesOut(groups=[
+        _NameGroupOut(spellings=spellings, same_entity=True, canonical="Ashbury", confidence="high", reason="c"),
+    ])
+    # Two tries agree: every try for that name is no longer needed.
+    assert _agreed_names({("N1", 1): (split, None), ("N1", 2): (split, None)}) == {
+        ("N1", a) for a in range(1, NAME_TRIES + 1)
+    }
+    # Two tries disagree: wait for the third.
+    assert _agreed_names({("N1", 1): (split, None), ("N1", 2): (merged, None)}) == set()
+
+    def grouping(out):
+        return sorted(sorted(g.spellings) for g in out.groups if g.same_entity and len(g.spellings) >= 2)
+
+    # Whatever the third try says, the vote equals the two agreeing tries.
+    for third in (split, merged):
+        assert grouping(majority([split, split, third], spellings)) == grouping(majority([split, split], spellings))
