@@ -151,7 +151,7 @@ WHAT_IT_FINDS = [
         "Kind": "Format",
         "What goes wrong": "One episode writes its labels differently",
         "Example": "SCENE HEADING → Scene heading",
-        "Who fixes it": "You",
+        "Who fixes it": "Canon",
     },
 ]
 WHY_IT_MATTERS = [
