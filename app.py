@@ -130,13 +130,13 @@ WHAT_IT_FINDS = [
     {
         "Kind": "Name",
         "What goes wrong": "One name, two spellings",
-        "Example": "Mehra → Mehta",
+        "Example": "Thorn → Thorne",
         "Who fixes it": "Canon",
     },
     {
         "Kind": "Voice label",
         "What goes wrong": "One person, two speaker labels",
-        "Example": "RAHUL MEHTA → RAHUL",
+        "Example": "LORD EDMUND → EDMUND",
         "Who fixes it": "Canon",
     },
     {
@@ -167,12 +167,12 @@ WHAT_IT_FINDS = [
 WHY_IT_MATTERS = [
     (
         "Heard",
-        "The AI voice reads every word as written. If one line says Mehta and the next says "
-        "Mehra, viewers hear two different surnames.",
+        "The AI voice reads every word as written. If one line says Thorne and the next says "
+        "Thorn, viewers hear two different surnames.",
     ),
     (
         "Voice",
-        "Each speaker label gets its own voice. RAHUL and RAHUL MEHTA are one man, but he "
+        "Each speaker label gets its own voice. EDMUND and LORD EDMUND are one man, but he "
         "would sound like two different people.",
     ),
     (
