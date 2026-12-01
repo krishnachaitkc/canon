@@ -201,3 +201,22 @@ def test_a_rejected_key_is_never_papered_over(monkeypatch):
 @pytest.mark.parametrize("pasted", ["  {k}  \n", '"{k}"', "Bearer {k}", "DEEPSEEK_API_KEY={k}", 'api_key = "{k}"'])
 def test_the_key_is_found_however_it_was_pasted(pasted):
     assert read_paste(pasted.format(k=DEEPSEEK)).key == DEEPSEEK
+
+
+def test_a_company_server_without_a_model_list_asks_for_the_model_name():
+    get = FakeGet({"https://ai.company.example/v1/models": Reply(404, {})})
+    found = connect("kk_live_0123456789abcdef\nhttps://ai.company.example/v1", get=get)
+    assert not found.ok
+    assert "Model name box" in found.message
+
+
+def test_a_company_server_with_the_model_name_typed_connects():
+    get = FakeGet({"https://ai.company.example/v1/models": Reply(404, {})})
+    found = connect('kk_live_0123456789abcdef\nhttps://ai.company.example/v1\nmodel="house-model"', get=get)
+    assert found.ok and found.route == "openai/house-model"
+
+
+def test_a_company_server_that_rejects_the_key_says_so_plainly():
+    get = FakeGet({"https://ai.company.example/v1/models": Reply(401, {})})
+    found = connect("kk_live_0123456789abcdef\nhttps://ai.company.example/v1", get=get)
+    assert found.message == "That server rejected the key. Check the key was copied whole."

@@ -107,8 +107,13 @@ MODEL_CAPTIONS = [
     "Paste any AI key · Canon connects it",
 ]
 EXTRA_HELP = (
-    "Only needed for a private company gateway: paste its address (URL), or the whole Python "
-    "or curl example you were given. Canon reads the address and model name from it."
+    "Only needed for a company's own AI server. Paste its web address (URL), or the whole "
+    "code example they gave you (the short curl or Python code that shows how to call their "
+    "AI). Canon reads the address, key and model name from it."
+)
+MODEL_NAME_HELP = (
+    "Only if their server needs a model name Canon cannot find by itself, for example "
+    "gpt-4o-mini. Leave empty and Canon picks one."
 )
 PROBE_HELP = (
     "When the key's shape is unknown, Canon asks the big providers one at a time to list "
@@ -364,7 +369,8 @@ def friendly_model(route: str) -> str:
         return "Gemini"
     if value.startswith("fake/"):
         return "recorded AI answers"
-    return value
+    # openai/<name> or anthropic/<name>: the model name alone reads best.
+    return value.split("/", 1)[1] if "/" in value else value
 
 
 def run_totals(manifest: dict) -> dict:
@@ -1052,14 +1058,23 @@ def _sidebar() -> None:
             if warning:
                 st.warning(warning)
         if model_choice == "My AI key":
-            with st.expander("Given a URL or code example?"):
+            with st.expander("Have a URL or code example?"):
                 extra = st.text_area(
-                    "Address or code example",
+                    "URL or code example",
                     key="conn_extra",
                     height=90,
-                    placeholder="https://gateway.example.com/v1  or a curl / Python snippet",
+                    placeholder="https://ai.company.com/v1\nor paste their whole curl / Python code",
                     help=EXTRA_HELP,
                 )
+                model_name = st.text_input(
+                    "Model name (optional)",
+                    key="conn_model_name",
+                    placeholder="e.g. gpt-4o-mini",
+                    help=MODEL_NAME_HELP,
+                )
+                if model_name.strip():
+                    # The connect step reads model="..." from the pasted text.
+                    extra = f'{extra}\nmodel="{model_name.strip()}"'.strip()
             with st.expander("Options"):
                 probe = st.toggle(
                     "Try other companies if the key is unknown", True, key="conn_probe", help=PROBE_HELP

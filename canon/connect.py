@@ -409,10 +409,18 @@ def connect(text: str, probe: bool = True, get: Getter = requests.get) -> Connec
         )
 
     if pasted.provider == "gateway":
-        message = (
-            f"The address did not accept the key ({problem}). Check the URL, "
-            "or paste their whole code example so I can read the address and model from it."
-        )
+        if "not accepted" in problem:
+            message = "That server rejected the key. Check the key was copied whole."
+        elif "HTTP 404" in problem or "HTTP 405" in problem:
+            message = (
+                "That server does not share its list of models. Ask them which model to use "
+                "and type it in the Model name box."
+            )
+        else:
+            message = (
+                f"Canon could not reach that address ({problem}). Check the URL, or paste "
+                "their whole code example."
+            )
     elif pasted.provider:
         reason = "" if problem == "the key was not accepted" else f" ({problem})"
         message = f"{PROVIDERS[pasted.provider].label} did not accept this key{reason}."

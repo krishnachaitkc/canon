@@ -172,7 +172,7 @@ def test_friendly_model_names_hide_the_route():
     assert canon_app.friendly_model("deepseek/deepseek-flash") == "DeepSeek"
     assert canon_app.friendly_model("gemini/gemini-3.5-flash-lite") == "Gemini"
     assert canon_app.friendly_model("fake/recorded") == "recorded AI answers"
-    assert canon_app.friendly_model("openai/their-model") == "openai/their-model"
+    assert canon_app.friendly_model("openai/their-model") == "their-model"
 
 
 def test_the_input_line_counts_spoken_lines():
