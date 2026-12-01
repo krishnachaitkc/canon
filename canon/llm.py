@@ -35,9 +35,6 @@ MAX_NETWORK_RETRIES = 2
 MAX_SERVER_RETRIES = 3
 
 RUN_DIR: Path | None = None
-# The app sets this to False so every check asks the AI fresh; the CLI keeps reading saved
-# answers so benchmark runs stay reproducible. Answers are still written either way.
-READ_CACHE = True
 _LOG = logging.getLogger(__name__)
 _PROGRESS = None
 
@@ -656,7 +653,7 @@ def _call_model(
         return _fake(stage, route, text, schema)
 
     cache_path = CACHE_DIR / f"{_cache_key(route, think, text, reasoning)}.json"
-    if use_cache and READ_CACHE and cache_path.exists():
+    if use_cache and cache_path.exists():
         try:
             with open(cache_path, encoding="utf-8") as fh:
                 cached = schema.model_validate(json.load(fh))

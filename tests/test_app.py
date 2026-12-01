@@ -624,10 +624,3 @@ def test_gemini_without_any_key_says_so_plainly_and_checks_with_code(monkeypatch
     assert not at.exception
     assert at.session_state["canon_run"]["checker"] == "Code only (no Gemini key)"
     assert any("no Gemini key stored" in w.value for w in at.warning)
-
-
-def test_the_app_never_replays_saved_ai_answers():
-    from canon import llm
-
-    AppTest.from_file(str(APP), default_timeout=180).run()
-    assert llm.READ_CACHE is False
