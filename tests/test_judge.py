@@ -214,3 +214,29 @@ def test_a_group_every_try_agrees_on_keeps_its_confidence():
     out = judge.majority(tries, ["Thorne", "Thorn"])
 
     assert out.groups[0].confidence == "high" and out.groups[0].canonical == "Thorne"
+
+
+def test_an_ai_disguise_that_is_only_a_title_becomes_a_rename():
+    from canon.findings import speaker_rows
+    from canon.judge import _CharacterOut, _speaker_groups, co_speaking_scenes, merge_overlaps
+    from canon.mentions import build_index
+    from canon.parse import parse_show
+    from canon.speakers import speaker_stats
+
+    show = parse_show("samples/ravenscar")
+    stats = speaker_stats(show, build_index(show))
+    answer = [
+        _CharacterOut(labels=["EDMUND", "LORD EDMUND"], canonical="EDMUND", intentional=True,
+                      confidence="medium", reason="a title added to his name"),
+        _CharacterOut(labels=["HOODED FIGURE", "MARGARET"], canonical="MARGARET", intentional=True,
+                      confidence="high", reason="unmasked as Margaret"),
+    ]
+    groups, _ = _speaker_groups(merge_overlaps(answer), stats, co_speaking_scenes(show))
+    by_labels = {tuple(g.labels): g for g in groups}
+
+    edmund = by_labels[("EDMUND", "LORD EDMUND")]
+    assert not edmund.intentional
+    assert sum(1 for row in speaker_rows([edmund], show) if row.edit) == 3
+    hooded = by_labels[("HOODED FIGURE", "MARGARET")]
+    assert hooded.intentional
+    assert not any(row.edit for row in speaker_rows([hooded], show))
