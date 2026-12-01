@@ -23,7 +23,11 @@ JSON_RULE = '\n\nReturn strict, valid JSON. Escape any double quote inside a str
 BACKOFFS = (10, 25, 40, 55, 70)
 MAX_INVALID = 3
 MAX_RATE_LIMIT = 8
-READ_TIMEOUT = 300
+# A reasoning answer of up to 32,000 tokens can take over 5 minutes, and nothing arrives until it
+# is done; a shorter limit throws away a call that was going fine. Not reaching the provider at
+# all still fails fast.
+CONNECT_TIMEOUT = 20
+READ_TIMEOUT = 600
 
 RUN_DIR: Path | None = None
 _LOG = logging.getLogger(__name__)
@@ -704,7 +708,7 @@ def _call_model(
         http_attempts += 1
         call_started = time.time()
         try:
-            response = requests.post(url, headers=headers, json=body, timeout=READ_TIMEOUT)
+            response = requests.post(url, headers=headers, json=body, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT))
         except requests.RequestException as exc:
             _bump(stage, retries=1)
             if transport_attempt >= len(BACKOFFS):

@@ -55,6 +55,7 @@ from canon.pipeline import run
 ROOT = Path(__file__).resolve().parent
 SAMPLE = ROOT / "samples" / "ravenscar"
 RUN_LOCK = threading.Lock()
+_RUN_SLOT = None  # a main-page placeholder for the run's progress, set by main()
 PAGES = ["Home", "Review", "Download"]
 MODEL_CHOICES = ["No AI", "Gemini", "My AI key"]
 MODEL_ALIASES = {
@@ -728,7 +729,8 @@ def _start_run(
             if model_choice == "No AI"
             else f"Checking the script with {checker or model_choice}..."
         )
-        with st.status(status_label, expanded=True) as box:
+        slot = _RUN_SLOT.container() if _RUN_SLOT is not None else st.container()
+        with slot, st.status(status_label, expanded=True) as box:
             st.caption("Please don't click anything until it finishes: a click restarts the page and stops the check.")
             line = st.empty()
             bar = st.progress(0.0)
@@ -988,13 +990,11 @@ def _sidebar() -> None:
                 reasoning = st.selectbox(
                     "Reasoning", REASONING_CHOICES, key="reasoning", help=REASONING_HELP
                 )
-            if st.button(
-                "Connect",
-                key="connect_button",
-                width="stretch",
-                disabled=not api_key.strip() and not extra.strip(),
-            ):
-                _connect(api_key, extra, probe)
+            if st.button("Connect", key="connect_button", width="stretch"):
+                if api_key.strip() or extra.strip():
+                    _connect(api_key, extra, probe)
+                else:
+                    st.warning("Paste an API key first.")
             _connection_panel(api_key, extra)
         if model_choice != "No AI":
             st.caption(SLOW_MODEL_NOTE)
@@ -1505,6 +1505,8 @@ def main() -> None:
     if goto in PAGES:
         st.session_state["page"] = goto
     st.session_state.setdefault("page", "Home")
+    global _RUN_SLOT
+    _RUN_SLOT = st.empty()
     _sidebar()
 
     page = st.segmented_control(

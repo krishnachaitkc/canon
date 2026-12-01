@@ -385,7 +385,8 @@ def connect(text: str, probe: bool = True, get: Getter = requests.get) -> Connec
             "or paste their whole code example so I can read the address and model from it."
         )
     elif pasted.provider:
-        message = f"{PROVIDERS[pasted.provider].label} did not accept this key ({problem})."
+        reason = "" if problem == "the key was not accepted" else f" ({problem})"
+        message = f"{PROVIDERS[pasted.provider].label} did not accept this key{reason}."
     else:
         message = (
             "None of the big providers accepted this key, so it is probably for a private "

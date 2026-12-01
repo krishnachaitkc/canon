@@ -42,7 +42,7 @@ LANE_TITLES = {
 }
 LANE_RULES = {
     "ready": "Canon is sure and can change these for you. One click: Fix all ready.",
-    "check": "Canon can change these, but no AI checked them. Read each card, then press Fix.",
+    "check": "Canon can change these, but no AI confirmed them. Read each card, then press Fix.",
     "hand": (
         "Canon can't change these for you (building names, header format, labels that hide "
         "someone on purpose). Read, decide, edit your script."
