@@ -73,7 +73,10 @@ def test_every_card_sits_in_the_right_lane(offline, recorded):
             assert item.fixable == tuple(f.id for f in fixable)
             if item.lane == "ready":
                 assert fixable
-                assert all(f.source == "ai" and f.confidence in ("high", "medium") for f in item.findings)
+                # AI-confirmed, or a header-capitals fix (a sure rule: only the label changes).
+                assert item.kind == "format" or all(
+                    f.source == "ai" and f.confidence in ("high", "medium") for f in item.findings
+                )
             elif item.lane == "check":
                 assert fixable
                 assert not all(
@@ -91,7 +94,7 @@ def test_the_sample_splits_into_the_three_lanes(recorded):
     assert lanes == {"ready", "check", "hand"}
     assert card(cards, "time:E02.S01.time|DAY|NIGHT").lane == "check"
     assert card(cards, "place:F0014").lane == "hand"
-    assert card(cards, "format:4").lane == "hand"
+    assert card(cards, "format:4").lane == "ready"
     assert card(cards, "name:N003.1").lane == "ready"
 
 
@@ -164,9 +167,12 @@ def test_the_voice_card_counts_each_label(recorded):
     )
     assert lord.why == "'EDMUND' is the label used most (6 of 9 lines)."
     assert disguise.problem == (
-        "The AI says these labels hide one person on purpose (a disguise or a reveal)."
+        "These labels are the same person, written differently on purpose: for example, "
+        "a hooded stranger who is later revealed by name."
     )
-    assert disguise.why == "Nothing to rename. Cast one voice for all of them."
+    assert disguise.why == (
+        "Don't rename: that would give away the surprise. Just use the same voice for all of them."
+    )
 
 
 def test_the_time_card_names_the_notes_and_the_caution(recorded):
@@ -194,7 +200,8 @@ def test_the_place_and_format_cards_say_what_to_do(recorded):
         "E04 writes SCENE HEADING in capitals; the other 3 episodes write 'Scene heading'."
     )
     assert fmt.why == (
-        "Tools that read scripts by these labels could miss this episode. It is a one-time edit."
+        "Only the label's capitals change, to match the other 3 episodes. Tools that read "
+        "scripts by these labels would otherwise miss this episode."
     )
 
 
@@ -407,11 +414,11 @@ def test_fix_all_ready_ticks_exactly_the_ready_places(recorded):
     ready = ready_places(cards)
     checked = tick(cards, {}, "ready")
 
-    assert len(ready) == 10
+    assert len(ready) == 11
     assert set(checked) == set(ready)
     assert all(checked.values())
     assert not set(checked) & set(check_places(cards))
-    assert will_fix_count(cards, checked) == 10
+    assert will_fix_count(cards, checked) == 11
 
 
 def test_fix_these_too_ticks_exactly_the_check_lane(recorded):
@@ -429,11 +436,11 @@ def test_progress_uses_cards_and_ticked_places(recorded):
 
     assert decided_count(cards) == 0
     assert progress_text(cards) == (
-        "Ready 0 of 6 · Check first 0 of 2 · Fix by hand 0 of 4 · 0 places will be fixed"
+        "Ready 0 of 7 · Check first 0 of 2 · Fix by hand 0 of 3 · 0 places will be fixed"
     )
-    assert decided_count(cards, checked) == 6
+    assert decided_count(cards, checked) == 7
     assert progress_text(cards, checked) == (
-        "Ready 6 of 6 · Check first 0 of 2 · Fix by hand 0 of 4 · 10 places will be fixed"
+        "Ready 7 of 7 · Check first 0 of 2 · Fix by hand 0 of 3 · 11 places will be fixed"
     )
     assert metrics(cards)["issues"] == 12
     assert metrics(cards)["episodes"] == 4
@@ -445,7 +452,7 @@ def test_the_change_list_holds_every_ticked_place(recorded):
     checked = tick(cards, {}, "ready")
     rows = change_rows(cards, checked)
 
-    assert len(rows) == 10
+    assert len(rows) == 11
     assert rows[0]["issue"] == "LORD EDMUND → EDMUND"
     assert rows[0]["was"] == "LORD EDMUND" and rows[0]["now"] == "EDMUND"
     assert any(row["was"] == "Ravenscourt" and row["now"] == "Ravenscar" for row in rows)
@@ -478,8 +485,8 @@ def test_the_download_summary_counts_places_episodes_and_issues(recorded):
     hand = {card(cards, "place:F0014").id: "by_hand"}
 
     assert download_summary(cards, checked, hand) == (
-        "Fixing 10 places in 3 episodes across 6 issues. "
-        "Not changed: 2 check-first and 4 by-hand issues. "
+        "Fixing 11 places in 3 episodes across 7 issues. "
+        "Not changed: 2 check-first and 3 by-hand issues. "
         "Your original files are not changed."
     )
 
@@ -489,8 +496,8 @@ def test_the_download_has_one_row_per_issue(recorded):
     checked = tick(cards, {}, "ready")
     issues = issue_rows(cards, checked)
 
-    assert len(issues) == 6
-    assert sum(item["places"] for item in issues) == 10
+    assert len(issues) == 7
+    assert sum(item["places"] for item in issues) == 11
     assert all(item["kind"] and item["episodes"] and item["rows"] for item in issues)
     assert issues[0]["issue"] == "LORD EDMUND → EDMUND"
     assert issues[0]["episodes"] == (3,)
@@ -579,3 +586,29 @@ def test_the_badges_say_how_each_card_was_found(offline, recorded):
 
 def result_groups(result):
     return list(result["name_groups"]) + list(result["speaker_groups"])
+
+
+def test_a_title_is_not_a_disguise():
+    from canon.judge import shares_a_name
+
+    assert shares_a_name(["EDMUND", "LORD EDMUND"])
+    assert shares_a_name(["LADY JULIANA", "JULIANA"])
+    assert not shares_a_name(["HOODED FIGURE", "MARGARET"])
+    assert not shares_a_name(["THE STRANGER", "THE DUKE"])  # "THE" is not a name
+
+
+def test_the_header_capitals_fix_changes_only_the_label(tmp_path):
+    from canon.doctor import fix_label, format_findings
+
+    text = "Scene heading: INT. HALL - NIGHT\nSCENE HEADING: INT. HALL - DAY\nSCENE HEADING is said aloud\n"
+    fixed, count = fix_label(text, "Scene heading", "SCENE HEADING", "Scene heading")
+    assert count == 1
+    assert fixed == "Scene heading: INT. HALL - NIGHT\nScene heading: INT. HALL - DAY\nSCENE HEADING is said aloud\n"
+
+    for n, label in ((1, "Scene heading"), (2, "Scene heading"), (3, "SCENE HEADING")):
+        (tmp_path / f"episode-00{n}-x.txt").write_text(
+            f"EPISODE NUMBER: Episode {n}\nSCENE 01\n{label}: INT. HALL - NIGHT\n", encoding="utf-8"
+        )
+    (finding,) = format_findings(str(tmp_path))
+    assert finding.edit.at == "E03.format.Scene heading"
+    assert (finding.edit.old, finding.edit.new) == ("SCENE HEADING", "Scene heading")

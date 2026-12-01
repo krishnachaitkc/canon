@@ -32,6 +32,8 @@ Add a key to `.env` only for the model you use. `GEMINI_API_KEY` is free; `DEEPS
 python -m canon doctor --input samples/ravenscar
 python -m canon run --input samples/ravenscar --out out/s --no-model
 python -m canon run --input samples/ravenscar --out out/s --model gemini/gemini-3.5-flash-lite
+python -m canon connect --api-key-env MY_KEY      # recognise any key, pick a model, one test call
+python -m canon smoke --model openai/<model> --base-url <url> --api-key-env MY_KEY   # 5-second check first
 python -m canon run --input show.zip --out out/x --model openai/<model> --base-url <url> --api-key-env MY_KEY
 python -m canon patch --run out/s --approvals approvals.json
 streamlit run app.py
@@ -41,14 +43,18 @@ python -m pytest tests -q
 - Run `doctor` first on any new show: it reports parse coverage and the format report. The parser expects the script format of the input pack (scene heading, scene start/end, `**SPEAKER (tone):**`, `Start: | End:`).
 - A run writes `findings.csv`, `cast.csv`, `summary.md`, `report.html` and `manifest.json` (calls, tokens, seconds, cost).
 - `patch` needs `approvals.json` from the app or written by hand, e.g. `{"F0003": true}`. Without it, it stops with an error.
-- `--model` swaps the judge; `--base-url` and `--api-key-env` point at any OpenAI-compatible endpoint.
+- `--model` swaps the judge (`openai/`, `anthropic/`, `gemini/` or `deepseek/` + the model name); `--base-url` and `--api-key-env` point at any OpenAI-compatible endpoint, or a gateway in front of Claude.
+- `--reasoning auto|off|low|medium|high` sets how hard the model thinks on the names and spelling checks (`auto` is the measured default). `--param key=value` adds any other request field.
+- If an endpoint rejects a field (`max_tokens` instead of `max_completion_tokens`, an output limit, a reasoning setting, JSON mode), Canon adjusts once, remembers it for the run, and lists it under `note:`.
+- `connect` recognises a key by its shape (Claude, OpenAI, DeepSeek, Gemini, OpenRouter, Groq, xAI, NVIDIA, Perplexity, Fireworks, Together, Cerebras, Hugging Face), lists that provider's models, picks one and makes one test call. An unknown key is offered to OpenAI, DeepSeek, Anthropic, Gemini and OpenRouter in turn (a free "list models" call, no script text); `--no-probe` turns that off. `--text` takes a URL or a whole curl/Python example, for a private gateway.
+- In the app, **My AI key** does the same: paste the key, press **Connect**, then **Check script**.
 
 ## How to use the app
 
 1. **Pick an input.** Try the bundled four-episode sample, or upload your own `.zip` or `.txt` scripts.
-2. **Pick a model.** *Code only* needs no key and sends nothing. *Gemini free* costs $0. *DeepSeek* is cheap and its judge is the most accurate.
+2. **Pick a model.** *No AI* needs no key and sends nothing. *Gemini* is free. *My AI key* takes any provider's key: Canon recognises it, picks a model and tests it (DeepSeek is cheap and its judge is the most accurate). For a private gateway, also paste its URL or code example.
 3. **Run Canon.** A live panel shows the current stage and how many model calls have finished. A full 50-episode show with a reasoning model runs for several minutes; each finished call is cached, so a run that stops resumes where it left off.
-4. **Review.** Every finding shows its location, what was found, and the suggested fix, plus whether a rule, the AI judge or a person's check found it.
+4. **Review.** Every finding shows its location, what was found, and the suggested fix, plus whether a rule, the AI judge or a person's check found it. A **What the AI changed** line says what the AI did that code alone would not: look-alike names it kept apart, spell-checker words it cleared, fixes it confirmed (now one click) and what it was unsure about.
 5. **Approve.** Tick the findings you agree with, pick a canonical spelling per group, then download `approvals.json` or the patched zip.
 
 Nothing in your scripts changes until you approve a finding and build a patch. The patch writes to a copy.
@@ -60,7 +66,7 @@ Canon shows the cause in plain words, a short "What to do next" list, and the pr
 - **HTTP 401 / "rejected the API key"** means the key does not belong to the chosen provider. Leave the key field empty to use the server key, paste the provider's own key, or choose **Code only**.
 - **HTTP 402 / "out of credit"** means the provider account needs credit.
 - **HTTP 429 / quota** means the free allowance is used up; wait for the reset, switch models, or run **Code only**.
-- A key pasted for **DeepSeek** normally starts with `sk-`; a **Gemini** key starts with `AQ.` (new) or `AIza` (older). If your key is from another provider, choose **Custom** and enter that provider's base URL.
+- A key pasted for **DeepSeek** normally starts with `sk-`; a **Gemini** key starts with `AQ.` (new) or `AIza` (older). Any other key: choose **My AI key**; Canon tells you which company it belongs to.
 
 ## Changes after submission
 

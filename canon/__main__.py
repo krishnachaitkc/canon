@@ -1,36 +1,123 @@
 import argparse
+import json
+import time
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from .doctor import doctor
 from .errors import describe
-from .llm import generate, get_stats
+from .llm import REASONING_LEVELS, generate, get_stats, get_switches, reset_stats
 from .pipeline import DETECTORS, STOP_POINTS, run
+
+REASONING_HELP = (
+    "how hard the model thinks on the names and spelling steps: auto (Canon's measured default), "
+    "off, low, medium, high"
+)
+PARAM_HELP = "extra request field for the model, e.g. --param temperature=0 (repeatable)"
 
 
 class SmokeOut(BaseModel):
     status: str
 
 
-def smoke(route: str) -> int:
+def parse_params(items: list[str] | None) -> dict:
+    """`--param key=value` pairs; a value that reads as JSON (numbers, true, objects) is used as JSON."""
+    params = {}
+    for item in items or []:
+        if "=" not in item:
+            raise SystemExit(f"--param must be key=value, got {item!r}")
+        name, raw = item.split("=", 1)
+        name = name.strip()
+        if not name:
+            raise SystemExit(f"--param is missing a name: {item!r}")
+        try:
+            params[name] = json.loads(raw)
+        except ValueError:
+            params[name] = raw
+    return params
+
+
+def check_model(
+    route: str,
+    base_url: str | None = None,
+    api_key_env: str | None = None,
+    reasoning: str | None = None,
+    params: dict | None = None,
+) -> tuple[bool, str]:
+    """One tiny real call: proves the key, the address and the model name work. (ok, message)."""
+    reset_stats()
+    started = time.time()
     try:
         result = generate(
             "smoke",
             'Return exactly one JSON object and nothing else: {"status": "OK"}',
             SmokeOut,
             models=[route],
+            base_url=base_url,
+            api_key_env=api_key_env,
+            extra=params,
+            reasoning=reasoning,
+            no_fallback=True,
             use_cache=False,
         )
     except Exception as exc:
-        print(f"model: {route}")
-        print(f"status: FAILED: {exc}")
-        return 1
+        info = describe(exc)
+        lines = [f"{info.title}: {info.cause}", *(f"  - {hint}" for hint in info.hints)]
+        detail = (info.detail or "").strip()
+        if detail and detail != (info.cause or "").strip():
+            lines.append(f"  details: {detail}")
+        return False, "\n".join(lines)
     stats = get_stats().get("smoke", {})
     ok = result.status.strip().upper() == "OK"
-    print(f"model: {route}")
-    print(f"status: {'OK' if ok else result.status}")
-    print(f"tokens: in={stats.get('input_tokens', 0)} out={stats.get('output_tokens', 0)}")
+    lines = [
+        f"{'OK' if ok else 'Unexpected answer: ' + result.status} in {time.time() - started:.1f}s",
+        f"tokens: in={stats.get('input_tokens', 0)} out={stats.get('output_tokens', 0)}",
+        *(f"note: {note}" for note in get_switches()),
+    ]
+    return ok, "\n".join(lines)
+
+
+def smoke(route, base_url=None, api_key_env=None, reasoning=None, params=None) -> int:
+    ok, message = check_model(route, base_url, api_key_env, reasoning, params)
+    print(f"model: {route}" + (f"  base url: {base_url}" if base_url else ""))
+    print(f"status: {message}" if ok else f"status: FAILED\n{message}")
+    return 0 if ok else 1
+
+
+def connect_command(api_key_env: str | None, text: str | None, probe: bool, test: bool) -> int:
+    """Paste-and-connect from the command line: recognise the key, pick a model, test it."""
+    import os
+
+    from .connect import connect
+
+    pasted = text or ""
+    if api_key_env:
+        key = os.getenv(api_key_env, "")
+        if not key:
+            print(f"status: FAILED\n{api_key_env} is not set.")
+            return 1
+        pasted = f"{key}\n{pasted}"
+    found = connect(pasted, probe=probe)
+    if found.tried:
+        print("tried: " + ", ".join(f"{label} {'accepted' if ok else 'refused'}" for label, ok in found.tried))
+    if not found.ok:
+        print(f"status: FAILED\n{found.message}")
+        return 1
+    print(f"provider: {found.label} (recognised from {found.how})")
+    print(f"model: {found.route}" + (f"  base url: {found.base_url}" if found.base_url else ""))
+    if not test:
+        return 0
+    env = "CANON_CONNECT_KEY"
+    os.environ[env] = found.key
+    try:
+        ok, message = check_model(found.route, found.base_url, env)
+    finally:
+        os.environ.pop(env, None)
+    print(f"status: {message}" if ok else f"status: FAILED\n{message}")
+    if ok:
+        base = f" --base-url {found.base_url}" if found.base_url else ""
+        print(f"run with: python -m canon run -i <scripts> -o <out> --model {found.route}{base} --api-key-env <VAR>")
     return 0 if ok else 1
 
 
@@ -42,8 +129,18 @@ def main(argv: list[str] | None = None) -> int:
     doctor_parser.add_argument("--input", "-i", required=True, help="folder or zip of screenplays")
     doctor_parser.add_argument("--title", default=None)
 
-    smoke_parser = sub.add_parser("smoke", help="one tiny JSON call to check a model route")
+    smoke_parser = sub.add_parser("smoke", help="one tiny call to check a model, key and address work")
     smoke_parser.add_argument("--model", required=True, help="provider/name")
+    smoke_parser.add_argument("--base-url", default=None, help="endpoint for --model openai/... or anthropic/...")
+    smoke_parser.add_argument("--api-key-env", default=None, help="environment variable holding the key")
+    smoke_parser.add_argument("--reasoning", choices=REASONING_LEVELS, default="auto", help=REASONING_HELP)
+    smoke_parser.add_argument("--param", action="append", default=None, help=PARAM_HELP)
+
+    connect_parser = sub.add_parser("connect", help="recognise a key (or pasted URL/snippet), pick a model, test it")
+    connect_parser.add_argument("--api-key-env", default=None, help="environment variable holding the key")
+    connect_parser.add_argument("--text", default=None, help="a pasted URL or code snippet (may hold the key)")
+    connect_parser.add_argument("--no-probe", action="store_true", help="never send the key to providers it does not look like")
+    connect_parser.add_argument("--no-test", action="store_true", help="skip the one tiny test call")
 
     run_parser = sub.add_parser("run", help="run Canon on a show")
     run_parser.add_argument("--input", "-i", required=True, help="folder or zip of screenplays")
@@ -55,8 +152,12 @@ def main(argv: list[str] | None = None) -> int:
         "--only", default=None, help=f"comma list of detectors: {','.join(DETECTORS)}"
     )
     run_parser.add_argument("--model", default=None, help="provider/name for every judge, e.g. gemini/gemini-3.5-flash-lite")
-    run_parser.add_argument("--base-url", default=None, help="OpenAI-compatible endpoint for --model openai/...")
+    run_parser.add_argument(
+        "--base-url", default=None, help="endpoint for --model openai/... (OpenAI-compatible) or anthropic/..."
+    )
     run_parser.add_argument("--api-key-env", default=None, help="environment variable holding the key")
+    run_parser.add_argument("--reasoning", choices=REASONING_LEVELS, default="auto", help=REASONING_HELP)
+    run_parser.add_argument("--param", action="append", default=None, help=PARAM_HELP)
     run_parser.add_argument("--record", default=None, help="save every model answer here (for tests)")
     run_parser.add_argument("--details", action="store_true", help="also list groups and findings (quotes the script)")
 
@@ -95,7 +196,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         return doctor(args.input, title=args.title)
     if args.command == "smoke":
-        return smoke(args.model)
+        return smoke(args.model, args.base_url, args.api_key_env, args.reasoning, parse_params(args.param))
+    if args.command == "connect":
+        return connect_command(args.api_key_env, args.text, not args.no_probe, not args.no_test)
     if args.command == "run":
         return run_command(args)
     if args.command == "compare":
@@ -167,6 +270,8 @@ def run_command(args) -> int:
             base_url=args.base_url,
             api_key_env=args.api_key_env,
             record_dir=args.record,
+            reasoning=args.reasoning,
+            params=parse_params(args.param),
         )
     except Exception as exc:
         info = describe(exc)
@@ -267,9 +372,14 @@ def print_cost(manifest) -> None:
     tokens_in = sum(s.get("input_tokens", 0) for s in llm_stats.values())
     tokens_out = sum(s.get("output_tokens", 0) for s in llm_stats.values())
     if manifest.get("model"):
+        cost = manifest.get("cost_usd")
+        cost_text = (
+            f"${cost}" if cost is not None else "unknown (no price listed for this model; see tokens)"
+        )
+        reasoning = manifest.get("reasoning") or "auto"
         print(
-            f"model: {manifest['model'][0]}  calls: {calls} (+{cached} cached)  "
-            f"tokens: {tokens_in} in / {tokens_out} out  cost: ${manifest.get('cost_usd')}"
+            f"model: {manifest['model'][0]}  reasoning: {reasoning}  calls: {calls} (+{cached} cached)  "
+            f"tokens: {tokens_in} in / {tokens_out} out  cost: {cost_text}"
         )
     for switch in manifest.get("model_switches", []):
         print(f"note: {switch}")

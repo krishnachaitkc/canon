@@ -80,6 +80,8 @@ class ModelSpec:
     base_url: str | None = None
     api_key_env: str | None = None
     record_dir: Path | None = None
+    reasoning: str | None = None
+    extra: dict | None = None
 
     def workers(self) -> int:
         provider, _ = parse_route(self.routes[0])
@@ -109,6 +111,8 @@ def ask(stage: str, prompt: str, schema, spec: ModelSpec, check) -> BaseModel:
             models=spec.routes,
             base_url=spec.base_url,
             api_key_env=spec.api_key_env,
+            extra=spec.extra,
+            reasoning=spec.reasoning,
         )
         _record(spec, current, result)
         problems = check(result)
@@ -289,11 +293,12 @@ def judge_names(
 
     by_id = {candidate.id: candidate for candidate in candidates}
     jobs = [(cid, attempt) for cid in sorted(by_id) for attempt in range(1, NAME_TRIES + 1)]
-    answers = llm.run_many("names", jobs, one, spec.workers())
+    answers = llm.run_many("names", jobs, one, spec.workers(), enough=_agreed_names)
     groups, apart, checks = [], [], []
     for candidate in candidates:
         _, display_to_key = prompts[candidate.id]
-        outcomes = [answers[(candidate.id, a)] for a in range(1, NAME_TRIES + 1)]
+        # A try left out because two others already agreed is simply not counted.
+        outcomes = [answers.get((candidate.id, a), (None, None)) for a in range(1, NAME_TRIES + 1)]
         tries = [out for out, _ in outcomes if out is not None]
         failures = [exc for out, exc in outcomes if out is None and exc is not None]
         need = NAME_TRIES // 2 + 1
@@ -361,6 +366,31 @@ def judge_names(
 
 NAME_TRIES = 3
 FATAL_KINDS = {"auth", "config", "balance"}
+
+
+def _pairs(out: NamesOut) -> frozenset:
+    """The spelling pairs one answer puts together: what the majority vote counts."""
+    pairs = set()
+    for g in out.groups:
+        if g.same_entity and len(g.spellings) >= 2:
+            names = sorted(g.spellings)
+            pairs |= {(a, b) for i, a in enumerate(names) for b in names[i + 1:]}
+    return frozenset(pairs)
+
+
+def _agreed_names(results: dict) -> set:
+    """Jobs no longer needed: once two tries for a name give the same pairs, the vote is
+    decided (pairs need 2 of 3 votes), so the third try cannot change the result."""
+    by_cid: dict[str, Counter] = defaultdict(Counter)
+    for (cid, _attempt), (out, _exc) in results.items():
+        if out is not None:
+            by_cid[cid][_pairs(out)] += 1
+    return {
+        (cid, attempt)
+        for cid, votes in by_cid.items()
+        if votes and max(votes.values()) >= 2
+        for attempt in range(1, NAME_TRIES + 1)
+    }
 
 
 def majority(tries: list[NamesOut], spellings: list[str]) -> NamesOut:
@@ -648,7 +678,10 @@ def _speaker_groups(
 def judge_speakers(
     stats: dict[str, SpeakerStat], show: Show, spec: ModelSpec
 ) -> tuple[list[SpeakerGroup], list[Finding]]:
-    out = ask("speakers", speaker_prompt(stats), SpeakersOut, spec, _check_speakers(sorted(stats)))
+    out = llm.run_one(
+        "speakers",
+        lambda: ask("speakers", speaker_prompt(stats), SpeakersOut, spec, _check_speakers(sorted(stats))),
+    )
     _normalize_speakers(out, sorted(stats))
     return _speaker_groups(merge_overlaps(out.characters), stats, co_speaking_scenes(show))
 
@@ -684,10 +717,23 @@ def merge_overlaps(characters: list[_CharacterOut]) -> list[tuple]:
         reason = " / ".join(c.reason.strip() for c in members if c.reason.strip())
         if len(members) > 1:
             reason = f"{reason} (merged {len(members)} overlapping answers)"
-        proposals.append(
-            (labels, canonical, any(c.intentional for c in members), confidence, reason, "ai")
-        )
+        intentional = any(c.intentional for c in members)
+        if intentional and shares_a_name(labels):
+            # LORD EDMUND and EDMUND share a name, so nothing is hidden: it is a title, and the
+            # labels should become one. A disguise (HOODED FIGURE, later MARGARET) shares none.
+            intentional = False
+            reason = f"{reason} (Canon: the labels share a name, so this is not a disguise)"
+        proposals.append((labels, canonical, intentional, confidence, reason, "ai"))
     return proposals
+
+
+_NOT_NAMES = {"THE", "A", "AN", "OF", "AND"}
+
+
+def shares_a_name(labels: list[str]) -> bool:
+    """True when every label has a word in common, e.g. EDMUND and LORD EDMUND."""
+    words = [set(re.findall(r"[A-Z0-9']+", label.upper())) - _NOT_NAMES for label in labels]
+    return bool(words) and bool(set.intersection(*words))
 
 
 def code_speakers(stats: dict[str, SpeakerStat], show: Show) -> tuple[list[SpeakerGroup], list[Finding]]:
@@ -1228,7 +1274,7 @@ def judge_spelling(
     if not findings:
         return [], []
     prompt, words = spelling_prompt(findings, show)
-    out = ask("spelling", prompt, SpellingOut, spec, _check_spelling(words))
+    out = llm.run_one("spelling", lambda: ask("spelling", prompt, SpellingOut, spec, _check_spelling(words)))
     for item in out.words:
         item.word = _match(item.word, words)
         item.verdict = item.verdict.strip().lower()

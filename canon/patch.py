@@ -8,20 +8,20 @@ it becomes the chosen one, except rows set to false.
 
 import difflib
 import json
-import os
 import re
 import shutil
-import zipfile
 from pathlib import Path
 
+from .doctor import fix_label
 from .edits import match_case, word_spans
 from .models import Edit, Finding, NameGroup, SpeakerGroup
-from .parse import BEAT, HEADING_SEP, SCENE, SFX_TAGS, _episode_number, natural_key, sec
+from .parse import BEAT, HEADING_SEP, SCENE, SFX_TAGS, _episode_number, decode_text, read_bytes, sec
 
 LOGLINE = re.compile(r"EPISODE LOGLINE:\s*(.+)", re.IGNORECASE)
 NOTES = re.compile(r"CONTINUITY NOTES:\s*(.+)", re.IGNORECASE)
 MARKER = re.compile(r"---\s*SCRIPT START\s*---", re.IGNORECASE)
 EPISODE_OF = re.compile(r"^E(\d+)\.")
+FORMAT_AT = re.compile(r"^E\d+\.format\.(.+)$")
 
 
 class PatchError(ValueError):
@@ -29,27 +29,12 @@ class PatchError(ValueError):
 
 
 def read_raw(input_source: str) -> list[tuple[str, str]]:
-    """(name, text) pairs like parse.read_input, but with line endings exactly as written."""
-    if os.path.isdir(input_source):
-        names = sorted(
-            (n for n in os.listdir(input_source)
-             if n.lower().endswith((".txt", ".md")) and os.path.isfile(os.path.join(input_source, n))),
-            key=natural_key,
-        )
-        out = []
-        for name in names:
-            with open(os.path.join(input_source, name), encoding="utf-8", errors="replace", newline="") as fh:
-                out.append((name, fh.read()))
-        return out
-    if os.path.isfile(input_source) and zipfile.is_zipfile(input_source):
-        with zipfile.ZipFile(input_source) as zf:
-            names = sorted(
-                (n for n in zf.namelist()
-                 if n.lower().endswith((".txt", ".md")) and not n.endswith("/") and "__MACOSX" not in n),
-                key=natural_key,
-            )
-            return [(n, zf.read(n).decode("utf-8", errors="replace")) for n in names]
-    raise PatchError(f"Input must be a folder or a zip of .txt/.md files: {input_source}")
+    """(name, text) pairs like parse.read_input (same files, same decoding), but with line
+    endings exactly as written."""
+    try:
+        return [(name, decode_text(data)) for name, data in read_bytes(input_source)]
+    except ValueError as exc:
+        raise PatchError(str(exc)) from exc
 
 
 def _trimmed(start: int, end: int, text: str) -> tuple[int, int]:
@@ -238,7 +223,16 @@ def patch(run_dir: str, approvals_path: str | None = None) -> dict:
     for name, content in files:
         ep, spans = locate(content, name)
         seen_episodes.add(ep)
-        new, count, issues = apply_edits(content, spans, by_episode.get(ep, []))
+        planned = by_episode.get(ep, [])
+        label_edits = [e for e in planned if FORMAT_AT.match(e.at)]
+        new, count, issues = apply_edits(content, spans, [e for e in planned if e not in label_edits])
+        # Header labels sit before every span above, so they are respelled last, by pattern.
+        for label_edit in label_edits:
+            new, hits = fix_label(new, FORMAT_AT.match(label_edit.at).group(1), label_edit.old, label_edit.new)
+            if hits:
+                count += 1
+            else:
+                issues.append(f"{label_edit.at}: no {label_edit.old!r} label found")
         applied += count
         problems += issues
         target = out_dir / name

@@ -54,25 +54,51 @@ def format_report(input_source: str) -> list[dict]:
 
 def format_findings(input_source: str) -> list:
     """Every minority header spelling as a finding (severity notes, source rule)."""
-    from .models import Finding
+    from .models import Edit, Finding
 
-    return [
-        Finding(
-            detector="format",
-            severity="notes",
-            source="rule",
-            confidence="high",
-            ep=item["ep"],
-            scene=0,
-            start="00:00.00",
-            where=item["label"],
-            found=item["found"],
-            suggestion=item["majority"],
-            context=f"{item['majority_count']} episodes write '{item['majority']}'",
-            group=f"format:{item['label']}",
+    findings = []
+    for item in format_report(input_source):
+        # An episode may mix spellings ("SCENE HEADING / Scene heading"): fix the one odd one.
+        odd = [s for s in item["found"].split(" / ") if s != item["majority"]]
+        edit = None
+        if len(odd) == 1:
+            edit = Edit(at=f"E{item['ep']:02d}.format.{item['label']}", old=odd[0], new=item["majority"])
+        findings.append(
+            Finding(
+                detector="format",
+                severity="notes",
+                source="rule",
+                confidence="high",
+                ep=item["ep"],
+                scene=0,
+                start="00:00.00",
+                where=item["label"],
+                found=item["found"],
+                suggestion=item["majority"],
+                context=f"{item['majority_count']} episodes write '{item['majority']}'",
+                group=f"format:{item['label']}",
+                edit=edit,
+            )
         )
-        for item in format_report(input_source)
-    ]
+    return findings
+
+
+def fix_label(content: str, label: str, old: str, new: str) -> tuple[str, int]:
+    """Respell every `old` header label in one episode file as `new`. Returns (text, count)."""
+    pattern = FORMAT_LABELS.get(label)
+    if pattern is None:
+        return content, 0
+    count = 0
+
+    def swap(match):
+        nonlocal count
+        if " ".join(match.group(1).split()) != old:
+            return match.group(0)
+        count += 1
+        start, end = match.span(1)
+        return match.group(0)[: start - match.start()] + new + match.group(0)[end - match.start():]
+
+    return pattern.sub(swap, content), count
 
 
 def doctor(input_source: str, title: str | None = None) -> int:

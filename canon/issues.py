@@ -42,11 +42,8 @@ LANE_TITLES = {
 }
 LANE_RULES = {
     "ready": "Canon is sure and can change these for you. One click: Fix all ready.",
-    "check": "Canon can change these, but no AI checked them. Read each card, then press Fix.",
-    "hand": (
-        "Canon can't change these for you (building names, header format, labels that hide "
-        "someone on purpose). Read, decide, edit your script."
-    ),
+    "check": "A fix is ready, but one wrong change here would end up in the final episode. Read each card, then press Fix.",
+    "hand": "Only you know the story here, so Canon leaves these to you. Read each card, decide, then edit your script.",
 }
 HOW_FOUND = {
     "rule": "Rule",
@@ -306,8 +303,14 @@ def _voice_card(key: str, findings: list, groups: dict, stats: dict) -> Card:
         )
         options, default = tuple(group.labels), group.canonical
         reason = safe_text(group.reason)
-        problem = "The AI says these labels hide one person on purpose (a disguise or a reveal)."
-        why = "Nothing to rename. Cast one voice for all of them."
+        problem = (
+            "These labels are the same person, written differently on purpose: for example, "
+            "a hooded stranger who is later revealed by name."
+        )
+        why = (
+            "Don't rename: that would give away the surprise. Just use the same voice for "
+            "all of them."
+        )
     elif group is not None:
         wrong = [label for label in group.labels if label != group.canonical]
         title = f"{', '.join(wrong)} → {group.canonical}"
@@ -624,16 +627,23 @@ def _format_card(key: str, findings: list) -> Card:
             f"{episode} writes {_quoted_list(labels)} where {others} "
             f"write {_quoted_list(suggestions)}."
         )
-    why = "Tools that read scripts by these labels could miss this episode. It is a one-time edit."
+    fixable = tuple(f.id for f in findings if is_fixable(f))
+    if fixable:
+        why = (
+            f"Only the label's capitals change, to match {others}. Tools that read scripts "
+            "by these labels would otherwise miss this episode."
+        )
+    else:
+        why = "Tools that read scripts by these labels could miss this episode. It is a one-time edit."
     return Card(
         id=key,
         kind="format",
-        lane="hand",
+        lane="ready" if fixable else "hand",
         title=f"{first.found} → {first.suggestion}",
         sentence=sentence,
         where="notes",
         places=tuple(f.id for f in findings),
-        fixable=(),
+        fixable=fixable,
         episodes=(int(first.ep),) if first.ep else (),
         how_found=_badge(findings),
         problem=safe_text(problem),
@@ -932,3 +942,55 @@ def all_text(cards: list[Card]) -> list[str]:
         text.extend(card.options)
         text.append(card.default)
     return [item for item in text if item]
+
+
+def ai_changes(result: dict, cards: list[Card]) -> list[str]:
+    """What the AI did that code alone would not have. Empty for a code-only run.
+
+    Code alone would put every look-alike name, every speaker-label guess and every
+    spell-checker hit in Check first. The AI throws some out, confirms others (those become
+    one-click Ready to fix) and leaves the ones it is unsure about for a person.
+    """
+    manifest = result.get("manifest") or {}
+    models = manifest.get("model") or []
+    if manifest.get("no_model") or not models:
+        return []
+    parts = []
+
+    apart: dict[str, list[str]] = {}
+    for entry in result.get("apart") or []:
+        spellings = apart.setdefault(entry.get("candidate") or "", [])
+        for spelling in entry.get("spellings") or []:
+            if spelling not in spellings:
+                spellings.append(spelling)
+    sets = [spellings for spellings in apart.values() if len(spellings) >= 2]
+    if sets:
+        example = " and ".join(sets[0][:2])
+        noun = "set" if len(sets) == 1 else "sets"
+        parts.append(f"kept {len(sets)} {noun} of look-alike names apart (e.g. {example}: different names)")
+
+    cleared = [v for v in result.get("verdicts") or [] if str(v.get("verdict", "")).lower() != "typo"]
+    if cleared:
+        word = "word" if len(cleared) == 1 else "words"
+        parts.append(f"cleared {len(cleared)} spell-checker {word} as correct (e.g. {cleared[0].get('word', '')})")
+
+    ready = [
+        card
+        for card in cards
+        if card.lane == "ready" and any(f.source == "ai" for f in card.findings)
+    ]
+    if ready:
+        noun = "fix" if len(ready) == 1 else "fixes"
+        parts.append(f"confirmed {len(ready)} {noun}, now one click in Ready to fix")
+
+    unsure = [
+        card
+        for card in cards
+        if card.lane == "check"
+        and card.findings
+        and card.findings[0].detector in ("names", "speakers")
+        and all(f.source == "check" for f in card.findings)
+    ]
+    if unsure:
+        parts.append(f"was unsure about {len(unsure)}, left in Check first for you")
+    return parts

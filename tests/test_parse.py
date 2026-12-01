@@ -115,7 +115,7 @@ def test_duplicate_episode_numbers_are_an_error(tmp_path):
     (tmp_path / "a.txt").write_text(minimal_script(1), encoding="utf-8")
     (tmp_path / "b.txt").write_text(minimal_script(1), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="Duplicate episode number 1"):
+    with pytest.raises(ValueError, match="Two files are both episode 1"):
         parse_show(tmp_path)
 
 

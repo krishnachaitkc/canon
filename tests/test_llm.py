@@ -408,3 +408,186 @@ def test_a_missing_model_names_the_model(monkeypatch):
 
     assert error.value.kind == "model"
     assert "no-such-model" in str(error.value)
+
+
+# --- Their model: endpoints that want different request fields ---------------------------
+
+OPENAI = "openai/their-model"
+
+
+def test_a_model_that_wants_max_completion_tokens_gets_it_and_keeps_it(monkeypatch):
+    calls = []
+    rejected = FakeResponse(
+        400,
+        text="Unsupported parameter: 'max_tokens' is not supported with this model. "
+        "Use 'max_completion_tokens' instead.",
+    )
+    mock_post(
+        monkeypatch,
+        [rejected, openai_response('{"ok": true}'), openai_response('{"ok": true}')],
+        calls,
+    )
+
+    llm.generate("speakers", "first", Out, models=[OPENAI])
+    llm.generate("speakers", "second", Out, models=[OPENAI])
+
+    assert "max_tokens" in calls[0]["json"]
+    assert "max_completion_tokens" in calls[1]["json"] and "max_tokens" not in calls[1]["json"]
+    assert "max_completion_tokens" in calls[2]["json"], "the fix is remembered for the run"
+    assert any("max_completion_tokens" in note for note in llm.get_switches())
+
+
+def test_an_output_limit_named_in_the_error_is_used(monkeypatch):
+    calls = []
+    too_big = FakeResponse(
+        400,
+        text="max_tokens is too large: 32000. This model supports at most 16384 completion tokens.",
+    )
+    mock_post(monkeypatch, [too_big, openai_response('{"ok": true}')], calls)
+
+    llm.generate("names", "prompt", Out, models=[OPENAI])
+
+    assert calls[0]["json"]["max_tokens"] == 32000
+    assert calls[1]["json"]["max_tokens"] == 16384
+
+
+def test_an_output_limit_without_a_number_halves_the_request(monkeypatch):
+    calls = []
+    too_big = FakeResponse(400, text="max_tokens exceeds the maximum allowed for this model")
+    mock_post(monkeypatch, [too_big, openai_response('{"ok": true}')], calls)
+
+    llm.generate("names", "prompt", Out, models=[OPENAI])
+
+    assert calls[1]["json"]["max_tokens"] == 16000
+
+
+def test_a_rejected_reasoning_setting_is_dropped_and_noted(monkeypatch):
+    calls = []
+    rejected = FakeResponse(400, text="Unrecognized request argument supplied: reasoning_effort")
+    mock_post(monkeypatch, [rejected, openai_response('{"ok": true}')], calls)
+
+    llm.generate("names", "prompt", Out, models=[OPENAI], reasoning="high")
+
+    assert calls[0]["json"]["reasoning_effort"] == "high"
+    assert "reasoning_effort" not in calls[1]["json"]
+    assert any("reasoning" in note for note in llm.get_switches())
+
+
+def test_reasoning_level_applies_to_the_thinking_stages_only(monkeypatch):
+    calls = []
+    mock_post(monkeypatch, [openai_response('{"ok": true}') for _ in range(2)], calls)
+
+    llm.generate("names", "a", Out, models=[OPENAI], reasoning="medium")
+    llm.generate("speakers", "b", Out, models=[OPENAI], reasoning="medium")
+
+    assert calls[0]["json"]["reasoning_effort"] == "medium"
+    assert "reasoning_effort" not in calls[1]["json"]
+
+
+def test_an_unknown_reasoning_level_is_refused_before_any_call(monkeypatch):
+    mock_post(monkeypatch, [])
+    with pytest.raises(ValueError):
+        llm.generate("names", "prompt", Out, models=[OPENAI], reasoning="extreme")
+
+
+def anthropic_response(text='{"ok": true}'):
+    return FakeResponse(
+        payload={
+            "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": text}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+        }
+    )
+
+
+def test_claude_reasoning_uses_adaptive_thinking_and_effort(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    calls = []
+    mock_post(monkeypatch, [anthropic_response(), anthropic_response()], calls)
+
+    llm.generate("names", "a", Out, models=["anthropic/claude-x"], reasoning="high")
+    llm.generate("names", "b", Out, models=["anthropic/claude-x"])
+
+    assert calls[0]["url"] == "https://api.anthropic.com/v1/messages"
+    assert calls[0]["json"]["thinking"] == {"type": "adaptive"}
+    assert calls[0]["json"]["output_config"] == {"effort": "high"}
+    assert "thinking" not in calls[1]["json"] and "output_config" not in calls[1]["json"]
+
+
+def test_claude_behind_a_gateway_uses_the_base_url(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    calls = []
+    mock_post(monkeypatch, [anthropic_response(), anthropic_response()], calls)
+
+    llm.generate("speakers", "a", Out, models=["anthropic/claude-x"], base_url="https://gw.test/v1")
+    llm.generate("speakers", "b", Out, models=["anthropic/claude-x"], base_url="https://gw.test")
+
+    assert calls[0]["url"] == "https://gw.test/v1/messages"
+    assert calls[1]["url"] == "https://gw.test/v1/messages"
+
+
+def test_default_requests_are_unchanged_when_reasoning_is_auto(monkeypatch):
+    calls = []
+    mock_post(monkeypatch, [openai_response('{"ok": true}') for _ in range(2)], calls)
+
+    llm.generate("names", "a", Out, models=[MODEL])
+    llm.generate("names", "b", Out, models=[OPENAI])
+
+    assert calls[0]["json"]["thinking"] == {"type": "enabled"}
+    assert calls[0]["json"]["max_tokens"] == 32000
+    assert set(calls[1]["json"]) == {"model", "messages", "max_tokens", "response_format"}
+
+
+def test_a_gateway_error_names_the_gateway_not_openai(monkeypatch):
+    mock_post(monkeypatch, [FakeResponse(404, text="model not found")])
+
+    with pytest.raises(llm.LLMFailed) as caught:
+        llm.generate("names", "p", Out, models=[OPENAI], base_url="https://gw.kuku.test/v1")
+
+    assert "gw.kuku.test" in str(caught.value) and "OpenAI" not in str(caught.value)
+
+
+def test_run_many_keeps_reporting_while_a_slow_answer_is_pending(monkeypatch):
+    import time as _time
+
+    from canon import llm as L
+
+    monkeypatch.setattr(L, "HEARTBEAT", 0.05)
+    seen = []
+    L.set_progress(lambda stage, done, total: seen.append((stage, done, total)))
+    try:
+        out = L.run_many("names", [1], lambda item: (_time.sleep(0.3), item * 2)[1], 1)
+    finally:
+        L.set_progress(None)
+    assert out == {1: 2}
+    waiting = [row for row in seen if row == ("names", 0, 1)]
+    assert len(waiting) >= 3  # the first report plus heartbeats while the call runs
+    assert seen[-1] == ("names", 1, 1)
+
+
+def test_a_stalled_provider_is_retried_once_then_given_up(monkeypatch):
+    calls = []
+    mock_post(
+        monkeypatch,
+        [requests.exceptions.ReadTimeout("stalled"), requests.exceptions.ReadTimeout("stalled")],
+        calls,
+    )
+    with pytest.raises(Exception) as error:
+        llm.generate("names", "prompt", Out, models=[MODEL], no_fallback=True)
+    assert len(calls) == 2  # one retry, not five
+    assert calls[0]["timeout"] == (llm.CONNECT_TIMEOUT, llm.READ_TIMEOUT)
+    assert "did not answer" in str(error.value)
+
+
+def test_a_stalled_call_that_answers_on_the_retry_succeeds(monkeypatch):
+    mock_post(monkeypatch, [requests.exceptions.ReadTimeout("stalled"), openai_response('{"ok": true}')])
+    assert llm.generate("names", "prompt", Out, models=[MODEL]).ok is True
+
+
+def test_a_dropped_network_is_retried_twice_then_given_up(monkeypatch):
+    calls = []
+    drop = requests.exceptions.ConnectionError("down")
+    mock_post(monkeypatch, [drop, drop, drop], calls)
+    with pytest.raises(Exception):
+        llm.generate("names", "prompt", Out, models=[MODEL], no_fallback=True)
+    assert len(calls) == 3

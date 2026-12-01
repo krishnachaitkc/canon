@@ -396,3 +396,53 @@ def test_one_person_unsure_in_one_episode_is_not_two_people(sample):
     findings, _, _ = judge.identity_findings(verdicts, stats, show, [])
 
     assert not any(f.group.startswith("two:") for f in findings)
+def test_an_ai_disguise_that_is_only_a_title_becomes_a_rename():
+    from canon.findings import speaker_rows
+    from canon.judge import _CharacterOut, _speaker_groups, co_speaking_scenes, merge_overlaps
+    from canon.mentions import build_index
+    from canon.parse import parse_show
+    from canon.speakers import speaker_stats
+
+    show = parse_show("samples/ravenscar")
+    stats = speaker_stats(show, build_index(show))
+    answer = [
+        _CharacterOut(labels=["EDMUND", "LORD EDMUND"], canonical="EDMUND", intentional=True,
+                      confidence="medium", reason="a title added to his name"),
+        _CharacterOut(labels=["HOODED FIGURE", "MARGARET"], canonical="MARGARET", intentional=True,
+                      confidence="high", reason="unmasked as Margaret"),
+    ]
+    groups, _ = _speaker_groups(merge_overlaps(answer), stats, co_speaking_scenes(show))
+    by_labels = {tuple(g.labels): g for g in groups}
+
+    edmund = by_labels[("EDMUND", "LORD EDMUND")]
+    assert not edmund.intentional
+    assert sum(1 for row in speaker_rows([edmund], show) if row.edit) == 3
+    hooded = by_labels[("HOODED FIGURE", "MARGARET")]
+    assert hooded.intentional
+    assert not any(row.edit for row in speaker_rows([hooded], show))
+
+
+def test_once_two_name_tries_agree_the_third_cannot_change_the_vote():
+    from canon.judge import NAME_TRIES, NamesOut, _NameGroupOut, _agreed_names, majority
+
+    spellings = ["Ashbury", "Ashburg", "Ashbourne"]
+    split = NamesOut(groups=[
+        _NameGroupOut(spellings=["Ashbury", "Ashburg"], same_entity=True, canonical="Ashbury", confidence="high", reason="a"),
+        _NameGroupOut(spellings=["Ashbourne"], same_entity=False, reason="b"),
+    ])
+    merged = NamesOut(groups=[
+        _NameGroupOut(spellings=spellings, same_entity=True, canonical="Ashbury", confidence="high", reason="c"),
+    ])
+    # Two tries agree: every try for that name is no longer needed.
+    assert _agreed_names({("N1", 1): (split, None), ("N1", 2): (split, None)}) == {
+        ("N1", a) for a in range(1, NAME_TRIES + 1)
+    }
+    # Two tries disagree: wait for the third.
+    assert _agreed_names({("N1", 1): (split, None), ("N1", 2): (merged, None)}) == set()
+
+    def grouping(out):
+        return sorted(sorted(g.spellings) for g in out.groups if g.same_entity and len(g.spellings) >= 2)
+
+    # Whatever the third try says, the vote equals the two agreeing tries.
+    for third in (split, merged):
+        assert grouping(majority([split, split, third], spellings)) == grouping(majority([split, split], spellings))

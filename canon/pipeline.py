@@ -81,9 +81,13 @@ def run(
     base_url: str | None = None,
     api_key_env: str | None = None,
     record_dir: str | None = None,
+    reasoning: str | None = None,
+    params: dict | None = None,
 ) -> dict:
     started = time.time()
     selected = [d for d in DETECTORS if d in (only or DETECTORS)]
+    if reasoning and reasoning not in llm.REASONING_LEVELS:
+        raise ValueError(f"Reasoning must be one of {', '.join(llm.REASONING_LEVELS)}, got {reasoning!r}")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     judging = stop_after == "all" and not no_model
@@ -93,6 +97,8 @@ def run(
         base_url=base_url,
         api_key_env=api_key_env,
         record_dir=Path(record_dir) if record_dir else None,
+        reasoning=None if reasoning in (None, "auto") else reasoning,
+        extra=dict(params or {}),
     )
     llm.reset_stats()
     llm.set_run_dir(out if judging else None)
@@ -103,6 +109,8 @@ def run(
         "detectors": selected,
         "no_model": no_model,
         "model": routes if judging else None,
+        "reasoning": (reasoning or "auto") if judging else None,
+        "params": sorted((params or {}).keys()) if judging else [],
         "input": str(input_source),
         "input_sha256": input_hash(input_source),
     }
