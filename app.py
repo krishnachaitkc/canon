@@ -29,7 +29,6 @@ from canon.config import parse_route
 from canon.errors import ErrorInfo, describe
 from canon.issues import (
     KIND_TITLES,
-    LANE_RULES,
     LANE_TITLES,
     LANES,
     SEVERITY_WHERE,
@@ -1128,8 +1127,8 @@ def _home() -> None:
 
 
 def _lane_header(lane: str, cards: list, run_id: str) -> None:
-    st.subheader(f"{LANE_TITLES[lane]} ({len(cards)})")
-    st.caption(LANE_RULES[lane])
+    note = ", double check" if lane == "hand" else ""
+    st.subheader(f"{LANE_TITLES[lane]} ({len(cards)}{note})")
     if lane == "check":
         places = check_places(cards)
         if st.button(

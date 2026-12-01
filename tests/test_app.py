@@ -262,13 +262,11 @@ def test_the_app_runs_the_sample_offline_and_shows_cards_and_metrics():
     assert any(value.startswith("Ready to fix") for value in headers)
     assert any(value.startswith("Check first") for value in headers)
     assert any(value.startswith("Fix by hand") for value in headers)
-    # The three explanation boxes are gone; each lane keeps its one-line rule under its title.
-    shown = " ".join(markdown.value for markdown in at.markdown)
-    assert "**Ready to fix:**" not in shown
-    shown = " ".join(item.value for item in at.caption)
-    assert "Canon is sure and can change these for you. One click: Fix all ready." in shown
-    assert "A fix is ready, but one wrong change here would end up in the final episode. Read each card, then press Fix." in shown
-    assert "Only you know the story here, so Canon leaves these to you. Read each card, decide, then edit your script." in shown
+    # Lanes are titles only; Fix by hand says to double check.
+    assert any(value.startswith("Fix by hand (") and value.endswith(", double check)") for value in headers)
+    shown = " ".join(item.value for item in at.caption) + " ".join(m.value for m in at.markdown)
+    assert "One click: Fix all ready." not in shown
+    assert "Read each card, then press Fix." not in shown
     assert any(value.startswith("Ready 0 of") for value in (item.value for item in at.caption))
     assert len([button for button in at.button if button.label == "Details"]) == len(cards)
     shown = " ".join(markdown.value for markdown in at.markdown)
