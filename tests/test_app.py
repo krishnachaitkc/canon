@@ -404,3 +404,24 @@ def test_model_kwargs_passes_a_reasoning_choice_through():
     }
     assert "reasoning" not in canon_app.model_kwargs("DeepSeek", reasoning="auto")
     assert canon_app.model_kwargs("Code only", reasoning="high") == {"no_model": True}
+
+
+def test_before_after_strikes_the_old_word_and_bolds_the_new_one():
+    line = canon_app._before_after("…he rode to Ravenscourt at dawn and wa…", "Ravenscourt", "Ravenscar")
+    assert line == "…rode to ~~Ravenscourt~~ **Ravenscar** at dawn and…"
+
+
+def test_before_after_matches_whole_words_only():
+    line = canon_app._before_after("Edmundson met Edmund.", "Edmund", "Edward")
+    assert "Edmundson met ~~Edmund~~ **Edward**" in line
+
+
+def test_before_after_escapes_script_markdown():
+    line = canon_app._before_after("*CAMERA:* pans to Ravenscourt", "Ravenscourt", "Ravenscar")
+    assert line.startswith("\*CAMERA\:\*")
+
+
+def test_clock_shows_minutes_and_seconds():
+    assert canon_app._clock("00:22.80") == "0:22"
+    assert canon_app._clock("01:05.00") == "1:05"
+    assert canon_app._clock("bad") == "bad"

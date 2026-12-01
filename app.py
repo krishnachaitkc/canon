@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -121,13 +122,70 @@ Scene end: 00:38.00
 Start: (00:00.00) | End: (00:05.00)
 Wide shot of a low stone cottage on the black moor ..."""
 WHAT_IT_FINDS = [
-    {"Kind": "Name", "Example": "Ravenscourt → Ravenscar", "Fixed for you?": "yes"},
-    {"Kind": "Voice label", "Example": "LORD EDMUND → EDMUND", "Fixed for you?": "yes"},
-    {"Kind": "Time of day", "Example": "NIGHT → DAY across one moment", "Fixed for you?": "yes"},
-    {"Kind": "Place", "Example": "cabin vs cottage in one moment", "Fixed for you?": "you fix it"},
-    {"Kind": "Spoken typo", "Example": "seizzure → seizure", "Fixed for you?": "yes"},
-    {"Kind": "Format", "Example": "SCENE HEADING vs Scene heading", "Fixed for you?": "you fix it"},
+    {
+        "Kind": "Name",
+        "What goes wrong": "One name, two spellings",
+        "Example": "Mehra → Mehta",
+        "Who fixes it": "Canon",
+    },
+    {
+        "Kind": "Voice label",
+        "What goes wrong": "One person, two speaker labels",
+        "Example": "RAHUL MEHTA → RAHUL",
+        "Who fixes it": "Canon",
+    },
+    {
+        "Kind": "Time of day",
+        "What goes wrong": "Night turns to day in the same moment",
+        "Example": "NIGHT → DAY",
+        "Who fixes it": "Canon",
+    },
+    {
+        "Kind": "Place",
+        "What goes wrong": "The room changes in the same moment",
+        "Example": "office or café?",
+        "Who fixes it": "You",
+    },
+    {
+        "Kind": "Spoken typo",
+        "What goes wrong": "A misspelled word is read aloud",
+        "Example": "recieve → receive",
+        "Who fixes it": "Canon",
+    },
+    {
+        "Kind": "Format",
+        "What goes wrong": "One episode writes its labels differently",
+        "Example": "SCENE HEADING → Scene heading",
+        "Who fixes it": "You",
+    },
 ]
+WHY_IT_MATTERS = [
+    (
+        "Heard",
+        "The AI voice reads every word as written. If one line says Mehta and the next says "
+        "Mehra, viewers hear two different surnames.",
+    ),
+    (
+        "Voice",
+        "Each speaker label gets its own voice. RAHUL and RAHUL MEHTA are one man, but he "
+        "would sound like two different people.",
+    ),
+    (
+        "Seen",
+        "The video is drawn from the scene heading. If one moment says NIGHT and the next "
+        "says DAY, the sky flips from dark to sunny.",
+    ),
+]
+KIND_PLURAL = {
+    "name": "Names",
+    "voice": "Voice labels",
+    "time": "Time of day",
+    "place": "Places",
+    "typo": "Spoken typos",
+    "format": "Format",
+}
+WHERE_PLAIN = {"heard": "spoken", "voice": "speaker label", "seen": "on screen", "notes": "notes"}
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]<>()#+\-.!|~$:])")
 
 
 # AI Studio now issues "AQ." keys; older keys start with "AIza". Both work.
@@ -517,6 +575,65 @@ def _cut(text: str, limit: int = 70) -> str:
     return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
 
 
+def _md(text: str) -> str:
+    """Script text shown as markdown, with every markdown character taken literally."""
+    return _MD_SPECIAL.sub(r"\\\1", re.sub(r"\s+", " ", str(text or "")))
+
+
+def _before_after(context: str, old: str, new: str, limit: int = 90) -> str:
+    """The script line around the change, the old words struck through, the new ones in bold.
+
+    '…the ~~Noble~~ **Nobleman** Matriarch…' reads in one glance.
+    """
+    text = " ".join(str(context or "").split())
+    # Snippets can arrive already cut mid-word ('…he frozen'); drop the broken word.
+    text, cut_left = re.subn(r"^(?:…|\.\.\.)\S*\s+", "", text)
+    text, cut_right = re.subn(r"\s+\S*(?:…|\.\.\.)$", "", text)
+    if not old or old == new:
+        return _md(_cut(text, limit))
+    match = re.search(r"(?<![A-Za-z0-9])" + re.escape(old) + r"(?![A-Za-z0-9])", text)
+    if match is None:
+        return f"{_md(_cut(text, limit))} · ~~{_md(old)}~~ → **{_md(new)}**"
+    room = max(20, (limit - len(old)) // 2)
+    start, end = max(0, match.start() - room), min(len(text), match.end() + room)
+    # Cut at a space, never through a word.
+    if start > 0:
+        space = text.find(" ", start, match.start())
+        start = space + 1 if space != -1 else match.start()
+    if end < len(text):
+        space = text.rfind(" ", match.end(), end)
+        end = space if space != -1 else match.end()
+    left = ("…" if start > 0 or cut_left else "") + _md(text[start : match.start()])
+    right = _md(text[match.end() : end]) + ("…" if end < len(text) or cut_right else "")
+    return f"{left}~~{_md(old)}~~ **{_md(new)}**{right}"
+
+
+def _clock(start: str) -> str:
+    """'00:22.80' -> '0:22'."""
+    try:
+        minutes, seconds = str(start).split(":", 1)
+        return f"{int(minutes)}:{int(float(seconds)):02d}"
+    except (ValueError, TypeError):
+        return str(start or "")
+
+
+def _place_line(finding) -> str:
+    """One place in plain words: episode, time, where it shows up, then the change."""
+    where = WHERE_PLAIN[SEVERITY_WHERE.get(finding.severity, "notes")]
+    head = f"**Ep {finding.ep} · {_clock(finding.start)}** · {where}"
+    edit = finding.edit
+    if finding.detector == "speakers" and edit is not None:
+        line = _cut(str(finding.context or "").strip().strip('"“”').strip(), 70)
+        body = f"~~{_md(edit.old)}~~ **{_md(edit.new)}**: “{_md(line)}”"
+    elif edit is not None:
+        body = _before_after(finding.context, edit.old, edit.new)
+    elif finding.suggestion:
+        body = f"{_md(_cut(finding.context, 70))} · ~~{_md(finding.found)}~~ → **{_md(finding.suggestion)}**"
+    else:
+        body = _md(_cut(finding.context, 90))
+    return f"{head} — {body}" if body else head
+
+
 def _episodes_text(episodes: tuple[int, ...]) -> str:
     shown = [f"E{ep}" for ep in episodes[:4]]
     if len(episodes) > 4:
@@ -832,24 +949,7 @@ def _home() -> None:
     st.divider()
     st.subheader("Why it matters")
     columns = st.columns(3)
-    points = [
-        (
-            "Heard",
-            "The voice reads every word as written. 'Ravenscourt' is said aloud, even when "
-            "the place is Ravenscar.",
-        ),
-        (
-            "Voice",
-            "Every speaker label gets its own voice. LORD EDMUND and EDMUND become two voices "
-            "for one person.",
-        ),
-        (
-            "Seen",
-            "Video is drawn from the scene heading. NIGHT, then DAY in the same moment, gives "
-            "two different pictures.",
-        ),
-    ]
-    for column, (title, body) in zip(columns, points):
+    for column, (title, body) in zip(columns, WHY_IT_MATTERS):
         with column, st.container(border=True):
             st.subheader(title)
             st.write(body)
@@ -930,15 +1030,9 @@ def _draw_card(card, run_id: str, fix: dict, hand: dict) -> None:
         st.caption(f"{count} · {episodes}" if episodes else count)
         example = next((item for item in card.findings if item.context), None)
         if example is not None and card.kind in ("time", "place"):
-            st.caption("Headings: " + _cut(example.context))
+            st.caption("Headings: " + _md(_cut(example.context)))
         elif example is not None:
-            change = ""
-            if example.edit is not None and example.edit.new != example.edit.old:
-                change = f"  → {example.edit.new}"
-            if card.kind == "voice" and example.edit is not None:
-                st.caption(f"{example.found}: {_cut(example.context)}  → label {example.edit.new}")
-            else:
-                st.caption(_cut(example.context) + change)
+            st.caption("Example: " + _place_line(example))
         st.caption(card.how_found)
         buttons = st.columns(2)
         if card.fixable:
@@ -968,7 +1062,7 @@ def _details(card) -> None:
     if card.options and card.group_id:
         current = st.session_state.get(_spell_key(run_id, card.group_id), card.default)
         index = card.options.index(current) if current in card.options else 0
-        label = "Use this spelling:" if card.kind == "name" else "Use this label:"
+        label = "Correct spelling:" if card.kind == "name" else "Correct label:"
         chosen = st.selectbox(
             label,
             list(card.options),
@@ -984,48 +1078,47 @@ def _details(card) -> None:
 
     fix = _fix_map(run_id)
     if card.fixable:
-        for finding in card.findings:
-            if finding.id not in card.fixable:
-                continue
-            row = st.columns([1, 4])
-            row[0].checkbox(
-                "Fix",
-                value=bool(fix.get(finding.id)),
-                key=_fix_widget(run_id, finding.id),
-                on_change=_sync_fix,
-                args=(run_id, finding.id),
-            )
-            change = f"{finding.edit.old} → {finding.edit.new}" if finding.edit else ""
-            where_word = WHERE_LABELS[SEVERITY_WHERE.get(finding.severity, "notes")]
-            row[1].caption(
-                f"E{finding.ep:02d} · {finding.start} · {where_word} · {finding.where} · "
-                f"{_cut(finding.context, 80)} {change}".strip()
-            )
+        ticked = sum(1 for fid in card.fixable if fix.get(fid))
+        st.markdown(
+            f"**Where it changes** · {len(card.fixable)} place"
+            f"{'s' if len(card.fixable) != 1 else ''} · fixing {ticked}"
+        )
+        st.caption("Struck-through words are what the script says now; bold is the fix.")
         all_col, none_col = st.columns(2)
         all_col.button(
-            "Fix all",
+            f"Fix all {len(card.fixable)}",
             key=f"dialog_all|{run_id}|{card.id}",
             on_click=_set_fixes,
             args=(run_id, card.fixable, True),
+            width="stretch",
         )
         none_col.button(
             "Fix none",
             key=f"dialog_none|{run_id}|{card.id}",
             on_click=_set_fixes,
             args=(run_id, card.fixable, False),
+            width="stretch",
         )
+        for finding in card.findings:
+            if finding.id not in card.fixable:
+                continue
+            st.checkbox(
+                _place_line(finding),
+                value=bool(fix.get(finding.id)),
+                key=_fix_widget(run_id, finding.id),
+                on_change=_sync_fix,
+                args=(run_id, finding.id),
+            )
 
     if card.lane == "hand" and not card.fixable:
+        st.markdown(f"**Where it happens** · {len(card.findings)} place{'s' if len(card.findings) != 1 else ''}")
         for finding in card.findings:
-            where_word = WHERE_LABELS[SEVERITY_WHERE.get(finding.severity, "notes")]
-            change = ""
-            if finding.edit is not None:
-                change = f" · {finding.edit.old} → {finding.edit.new}"
-            elif finding.suggestion:
-                change = f" · {finding.found} → {finding.suggestion}"
-            st.caption(
-                f"E{finding.ep:02d} · {finding.start} · {where_word} · {finding.where}{change}"
-            )
+            if card.kind in ("time", "place"):
+                st.markdown(
+                    f"- **Ep {finding.ep} · {_clock(finding.start)}** — {_md(_cut(finding.context, 110))}"
+                )
+            else:
+                st.markdown(f"- {_place_line(finding)}")
         current = st.session_state.get(_hand_key(run_id, card.id))
         choice = st.radio(
             "What will you do?",
@@ -1040,13 +1133,12 @@ def _details(card) -> None:
 
     sources = {finding.source for finding in card.findings}
     if card.reason and sources & {"ai", "check"}:
-        st.caption("AI's reason")
+        st.markdown("**AI's reason**")
         st.write(card.reason)
-    ids = [card.group_id, " ".join(card.places)]
-    beat = next((finding.where for finding in card.findings if finding.where), "")
-    if beat:
-        ids.append(beat)
-    st.caption(" · ".join(part for part in ids if part))
+    with st.expander("Technical details (IDs in the files)"):
+        st.caption(f"Issue {card.group_id or card.id} · how found: {card.how_found}")
+        for finding in card.findings:
+            st.caption(f"{finding.id} · E{finding.ep:02d} · {finding.start} · {finding.where}")
     if st.button("Done", key=f"done|{run_id}|{card.id}", type="primary"):
         st.rerun()
 
@@ -1156,10 +1248,16 @@ def _review(state: dict) -> None:
         if not shown:
             st.caption("None here.")
             continue
-        columns = st.columns(3)
-        for index, card in enumerate(shown):
-            with columns[index % 3]:
-                _draw_card(card, run_id, fix, hand)
+        # Within a lane, one block per kind (names together, voices together, ...).
+        for kind in KIND_TITLES:
+            kind_cards = [card for card in shown if card.kind == kind]
+            if not kind_cards:
+                continue
+            st.markdown(f"##### {KIND_PLURAL[kind]} ({len(kind_cards)})")
+            columns = st.columns(3)
+            for index, card in enumerate(kind_cards):
+                with columns[index % 3]:
+                    _draw_card(card, run_id, fix, hand)
 
     kept_apart = apart_lines(result)
     if kept_apart:
