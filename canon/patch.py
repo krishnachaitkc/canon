@@ -14,6 +14,7 @@ import shutil
 import zipfile
 from pathlib import Path
 
+from .doctor import fix_label
 from .edits import match_case, word_spans
 from .models import Edit, Finding, NameGroup, SpeakerGroup
 from .parse import BEAT, HEADING_SEP, SCENE, SFX_TAGS, _episode_number, natural_key, sec
@@ -22,6 +23,7 @@ LOGLINE = re.compile(r"EPISODE LOGLINE:\s*(.+)", re.IGNORECASE)
 NOTES = re.compile(r"CONTINUITY NOTES:\s*(.+)", re.IGNORECASE)
 MARKER = re.compile(r"---\s*SCRIPT START\s*---", re.IGNORECASE)
 EPISODE_OF = re.compile(r"^E(\d+)\.")
+FORMAT_AT = re.compile(r"^E\d+\.format\.(.+)$")
 
 
 class PatchError(ValueError):
@@ -238,7 +240,16 @@ def patch(run_dir: str, approvals_path: str | None = None) -> dict:
     for name, content in files:
         ep, spans = locate(content, name)
         seen_episodes.add(ep)
-        new, count, issues = apply_edits(content, spans, by_episode.get(ep, []))
+        planned = by_episode.get(ep, [])
+        label_edits = [e for e in planned if FORMAT_AT.match(e.at)]
+        new, count, issues = apply_edits(content, spans, [e for e in planned if e not in label_edits])
+        # Header labels sit before every span above, so they are respelled last, by pattern.
+        for label_edit in label_edits:
+            new, hits = fix_label(new, FORMAT_AT.match(label_edit.at).group(1), label_edit.old, label_edit.new)
+            if hits:
+                count += 1
+            else:
+                issues.append(f"{label_edit.at}: no {label_edit.old!r} label found")
         applied += count
         problems += issues
         target = out_dir / name

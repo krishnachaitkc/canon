@@ -44,8 +44,8 @@ LANE_RULES = {
     "ready": "Canon is sure and can change these for you. One click: Fix all ready.",
     "check": "Canon can change these, but no AI confirmed them. Read each card, then press Fix.",
     "hand": (
-        "Canon can't change these for you (building names, header format, labels that hide "
-        "someone on purpose). Read, decide, edit your script."
+        "Canon can't change these for you (building names, a person hidden on purpose). "
+        "Read, decide, edit your script."
     ),
 }
 HOW_FOUND = {
@@ -306,8 +306,14 @@ def _voice_card(key: str, findings: list, groups: dict, stats: dict) -> Card:
         )
         options, default = tuple(group.labels), group.canonical
         reason = safe_text(group.reason)
-        problem = "The AI says these labels hide one person on purpose (a disguise or a reveal)."
-        why = "Nothing to rename. Cast one voice for all of them."
+        problem = (
+            "These labels are the same person, written differently on purpose: for example, "
+            "a hooded stranger who is later revealed by name."
+        )
+        why = (
+            "Don't rename: that would give away the surprise. Just use the same voice for "
+            "all of them."
+        )
     elif group is not None:
         wrong = [label for label in group.labels if label != group.canonical]
         title = f"{', '.join(wrong)} → {group.canonical}"
@@ -596,16 +602,23 @@ def _format_card(key: str, findings: list) -> Card:
             f"{episode} writes {_quoted_list(labels)} where {others} "
             f"write {_quoted_list(suggestions)}."
         )
-    why = "Tools that read scripts by these labels could miss this episode. It is a one-time edit."
+    fixable = tuple(f.id for f in findings if is_fixable(f))
+    if fixable:
+        why = (
+            f"Only the label's capitals change, to match {others}. Tools that read scripts "
+            "by these labels would otherwise miss this episode."
+        )
+    else:
+        why = "Tools that read scripts by these labels could miss this episode. It is a one-time edit."
     return Card(
         id=key,
         kind="format",
-        lane="hand",
+        lane="ready" if fixable else "hand",
         title=f"{first.found} → {first.suggestion}",
         sentence=sentence,
         where="notes",
         places=tuple(f.id for f in findings),
-        fixable=(),
+        fixable=fixable,
         episodes=(int(first.ep),) if first.ep else (),
         how_found=_badge(findings),
         problem=safe_text(problem),
@@ -936,7 +949,11 @@ def ai_changes(result: dict, cards: list[Card]) -> list[str]:
         word = "word" if len(cleared) == 1 else "words"
         parts.append(f"cleared {len(cleared)} spell-checker {word} as correct (e.g. {cleared[0].get('word', '')})")
 
-    ready = [card for card in cards if card.lane == "ready"]
+    ready = [
+        card
+        for card in cards
+        if card.lane == "ready" and any(f.source == "ai" for f in card.findings)
+    ]
     if ready:
         noun = "fix" if len(ready) == 1 else "fixes"
         parts.append(f"confirmed {len(ready)} {noun}, now one click in Ready to fix")

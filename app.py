@@ -638,7 +638,7 @@ def _place_line(finding) -> str:
         body = f"~~{_md(edit.old)}~~ **{_md(edit.new)}**: “{_md(line)}”"
     elif edit is not None:
         body = _before_after(finding.context, edit.old, edit.new)
-    elif finding.suggestion:
+    elif finding.suggestion and len(finding.found or "") <= 40:
         body = f"{_md(_cut(finding.context, 70))} · ~~{_md(finding.found)}~~ → **{_md(finding.suggestion)}**"
     else:
         body = _md(_cut(finding.context, 90))

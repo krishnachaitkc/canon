@@ -682,10 +682,23 @@ def merge_overlaps(characters: list[_CharacterOut]) -> list[tuple]:
         reason = " / ".join(c.reason.strip() for c in members if c.reason.strip())
         if len(members) > 1:
             reason = f"{reason} (merged {len(members)} overlapping answers)"
-        proposals.append(
-            (labels, canonical, any(c.intentional for c in members), confidence, reason, "ai")
-        )
+        intentional = any(c.intentional for c in members)
+        if intentional and shares_a_name(labels):
+            # LORD EDMUND and EDMUND share a name, so nothing is hidden: it is a title, and the
+            # labels should become one. A disguise (HOODED FIGURE, later MARGARET) shares none.
+            intentional = False
+            reason = f"{reason} (Canon: the labels share a name, so this is not a disguise)"
+        proposals.append((labels, canonical, intentional, confidence, reason, "ai"))
     return proposals
+
+
+_NOT_NAMES = {"THE", "A", "AN", "OF", "AND"}
+
+
+def shares_a_name(labels: list[str]) -> bool:
+    """True when every label has a word in common, e.g. EDMUND and LORD EDMUND."""
+    words = [set(re.findall(r"[A-Z0-9']+", label.upper())) - _NOT_NAMES for label in labels]
+    return bool(words) and bool(set.intersection(*words))
 
 
 def code_speakers(stats: dict[str, SpeakerStat], show: Show) -> tuple[list[SpeakerGroup], list[Finding]]:

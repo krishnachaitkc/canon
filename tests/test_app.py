@@ -230,7 +230,7 @@ def test_the_home_page_offers_the_one_click_sample():
     fix_all.click().run(timeout=180)
     assert not at.exception
     assert any(
-        "All 6 ready issues are set to be fixed (10 places). Next: look at Check first (1)."
+        "All 7 ready issues are set to be fixed (11 places). Next: look at Check first (1)."
         in item.value
         for item in at.success
     )
@@ -264,7 +264,7 @@ def test_the_app_runs_the_sample_offline_and_shows_cards_and_metrics():
     shown = " ".join(markdown.value for markdown in at.markdown)
     assert "Canon is sure and can change these for you. One click: Fix all ready." in shown
     assert "Canon can change these, but no AI confirmed them. Read each card, then press Fix." in shown
-    assert "Canon can't change these for you (building names, header format" in shown
+    assert "Canon can't change these for you (building names, a person hidden on purpose)" in shown
     assert any(value.startswith("Ready 0 of") for value in (item.value for item in at.caption))
     assert len([button for button in at.button if button.label == "Details"]) == len(cards)
     shown = " ".join(markdown.value for markdown in at.markdown)
@@ -316,9 +316,9 @@ def test_the_download_page_has_one_summary_row_per_issue():
     assert not at.exception
     summary = at.dataframe[0].value
     assert list(summary.columns) == ["Issue", "Kind", "Places", "Episodes"]
-    assert len(summary) == len(issues) == 6
-    assert summary["Places"].sum() == 10
-    assert set(summary["Kind"]) == {"NAME", "VOICE", "SPOKEN TYPO"}
+    assert len(summary) == len(issues) == 7
+    assert summary["Places"].sum() == 11
+    assert set(summary["Kind"]) == {"NAME", "VOICE", "SPOKEN TYPO", "FORMAT"}
     assert [label.label for label in at.expander if " · " in label.label] == [
         f"{item['issue']} · {item['places']} place{'s' if item['places'] != 1 else ''}"
         for item in issues
