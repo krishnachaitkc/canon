@@ -17,6 +17,12 @@ DETECTOR_TITLES = {"names": "Names", "speakers": "Speakers", "joins": "Scene joi
 SOURCES = ["rule", "ai", "check", "code"]
 
 
+
+def _cost_text(manifest: dict) -> str:
+    """The run's cost, or "unknown" when the model has no listed price."""
+    cost = manifest.get("cost_usd", 0)
+    return "unknown (no price listed for this model)" if cost is None else f"${cost}"
+
 def fix_text(f: Finding) -> str:
     if f.edit is None:
         return ""
@@ -71,7 +77,7 @@ def summary_md(manifest: dict, findings: list[Finding], name_groups, speaker_gro
         f"- Name groups: {len(name_groups)} (spellings merged: {sum(len(g.spellings) - 1 for g in name_groups)}). "
         f"Speaker groups: {len(speaker_groups)} (intentional: {sum(1 for g in speaker_groups if g.intentional)}).",
         f"- Model: {(manifest.get('model') or ['none (code only)'])[0]}. Calls: {calls} (+{cached} cached). "
-        f"Cost: ${manifest.get('cost_usd', 0)}.",
+        f"Cost: {_cost_text(manifest)}.",
         "",
         "## Findings by detector and severity",
         "",
@@ -350,7 +356,7 @@ def report_html(manifest, findings, name_groups, apart, speaker_groups, verdicts
         f"<title>Canon report</title><style>{CSS}</style></head><body><header>"
         f"<h1>Canon report <small>{_e(manifest.get('title', ''))}</small></h1>"
         f'<p class="meta">{manifest.get("counts", {}).get("episodes", 0)} episodes · {len(findings)} findings · '
-        f"model {_e(model)} · {calls} calls (+{cached} cached) · ${_e(manifest.get('cost_usd', 0))}</p>"
+        f"model {_e(model)} · {calls} calls (+{cached} cached) · {_e(_cost_text(manifest))}</p>"
         f'<div class="tiles">{tiles}</div>'
         '<p class="legend">Source: <span class="badge b-rule">rule</span> the script contradicts itself · '
         '<span class="badge b-ai">ai</span> a model judged it, code wrote every location · '

@@ -394,3 +394,13 @@ def test_zip_fixed_puts_every_episode_under_fixed_scripts(tmp_path):
         ]
         changes_text = archive.read("CHANGES.csv").decode("utf-8")
     assert "Ravenscourt" in changes_text and "Ravenscar" in changes_text
+
+
+def test_model_kwargs_passes_a_reasoning_choice_through():
+    assert canon_app.model_kwargs("Custom", "anthropic/claude-x", "", "high") == {
+        "model": "anthropic/claude-x",
+        "base_url": None,
+        "reasoning": "high",
+    }
+    assert "reasoning" not in canon_app.model_kwargs("DeepSeek", reasoning="auto")
+    assert canon_app.model_kwargs("Code only", reasoning="high") == {"no_model": True}

@@ -80,6 +80,8 @@ class ModelSpec:
     base_url: str | None = None
     api_key_env: str | None = None
     record_dir: Path | None = None
+    reasoning: str | None = None
+    extra: dict | None = None
 
     def workers(self) -> int:
         provider, _ = parse_route(self.routes[0])
@@ -109,6 +111,8 @@ def ask(stage: str, prompt: str, schema, spec: ModelSpec, check) -> BaseModel:
             models=spec.routes,
             base_url=spec.base_url,
             api_key_env=spec.api_key_env,
+            extra=spec.extra,
+            reasoning=spec.reasoning,
         )
         _record(spec, current, result)
         problems = check(result)

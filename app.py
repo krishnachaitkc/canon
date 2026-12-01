@@ -84,8 +84,21 @@ MODEL_CAPTIONS = [
     "Instant · free · sends nothing",
     "Free · about 1 min per 50 episodes",
     "Best results · needs your key",
-    "Any OpenAI-compatible model",
+    "Any OpenAI-compatible, Claude or Gemini model",
 ]
+ROUTE_HELP = (
+    "provider/name. openai/<name> for any OpenAI-compatible API (with a base URL), "
+    "anthropic/<name> for Claude, gemini/<name> for Google, deepseek/<name> for DeepSeek."
+)
+BASE_URL_HELP = (
+    "Only for a gateway or self-hosted model, usually ending in /v1. "
+    "Leave empty for OpenAI, Anthropic, Google or DeepSeek themselves."
+)
+REASONING_CHOICES = ["auto", "off", "low", "medium", "high"]
+REASONING_HELP = (
+    "How hard the model thinks on the names and spelling checks. Auto keeps Canon's measured "
+    "default. If the model does not accept a setting, Canon drops it and says so."
+)
 SCRIPT_CAPTIONS = ["The bundled sample show", "Your .zip or .txt files"]
 FILES_HELP = [
     "One `.zip` of episode files, or one or more `.txt` files.",
@@ -209,8 +222,17 @@ def _bridge_secrets() -> None:
 _bridge_secrets()
 
 
-def model_kwargs(choice: str, custom_route: str = "", base_url: str = "") -> dict[str, Any]:
+def model_kwargs(
+    choice: str, custom_route: str = "", base_url: str = "", reasoning: str = "auto"
+) -> dict[str, Any]:
     """The run() arguments for a model choice."""
+    kwargs = _model_kwargs(choice, custom_route, base_url)
+    if reasoning and reasoning != "auto" and not kwargs.get("no_model"):
+        kwargs["reasoning"] = reasoning
+    return kwargs
+
+
+def _model_kwargs(choice: str, custom_route: str = "", base_url: str = "") -> dict[str, Any]:
     choice = MODEL_ALIASES.get(choice, choice)
     if choice == "Code only":
         return {"no_model": True}
@@ -526,10 +548,11 @@ def _start_run(
     custom_route: str,
     custom_base: str,
     api_key: str,
+    reasoning: str = "auto",
 ) -> bool:
     api_key = (api_key or "").strip()
     try:
-        kwargs = model_kwargs(model_choice, custom_route, custom_base)
+        kwargs = model_kwargs(model_choice, custom_route, custom_base, reasoning)
     except ValueError as exc:
         _fail(describe(exc))
         return False
@@ -649,6 +672,47 @@ def _start_run(
     return True
 
 
+def _test_connection(
+    model_choice: str, custom_route: str, custom_base: str, api_key: str, reasoning: str
+) -> None:
+    """One tiny real call, so a wrong key, address or model name shows up in seconds."""
+    try:
+        from canon.__main__ import check_model
+
+        kwargs = model_kwargs(model_choice, custom_route, custom_base, reasoning)
+    except ValueError as exc:
+        _show_error(describe(exc))
+        return
+    except ImportError:
+        st.warning("Connection test is not available on this build. Run the check instead.")
+        return
+    api_key = (api_key or "").strip()
+    key_env = st.session_state.get("canon_key_env") or f"CANON_APP_KEY_{uuid.uuid4().hex}"
+    st.session_state["canon_key_env"] = key_env
+    api_key_env = key_env if api_key else None
+    if api_key_env:
+        os.environ[api_key_env] = api_key
+    try:
+        with st.spinner("Asking the model for one tiny answer..."):
+            with RUN_LOCK:
+                ok, message = check_model(
+                    kwargs["model"],
+                    kwargs.get("base_url"),
+                    api_key_env,
+                    kwargs.get("reasoning"),
+                )
+    finally:
+        if api_key_env:
+            os.environ.pop(api_key_env, None)
+    if ok:
+        st.success(f"Connected to {kwargs['model']}. {message}")
+    else:
+        title, _, rest = message.partition("\n")
+        st.error(title)
+        if rest:
+            st.code(rest, language="text")
+
+
 def _files_help() -> None:
     for line in FILES_HELP:
         st.markdown(f"- {line}")
@@ -691,12 +755,20 @@ def _sidebar() -> None:
             key="model_choice",
             label_visibility="collapsed",
         )
-        custom_route, custom_base, api_key = "", "", ""
+        custom_route, custom_base, api_key, reasoning = "", "", "", "auto"
         if model_choice == "Other model":
             custom_route = st.text_input(
-                "Model name", placeholder="openai/your-model", key="custom_route"
+                "Model name",
+                placeholder="openai/model-name or anthropic/model-name",
+                key="custom_route",
+                help=ROUTE_HELP,
             )
-            custom_base = st.text_input("Base URL", key="custom_base_url")
+            custom_base = st.text_input(
+                "Base URL",
+                placeholder="https://your-gateway.example/v1 (optional)",
+                key="custom_base_url",
+                help=BASE_URL_HELP,
+            )
         if model_choice != "No AI":
             api_key = st.text_input(
                 "API key",
@@ -707,10 +779,19 @@ def _sidebar() -> None:
             warning = key_warning(model_choice, api_key)
             if warning:
                 st.warning(warning)
+        if model_choice == "Other model":
+            reasoning = st.selectbox(
+                "Reasoning", REASONING_CHOICES, key="reasoning", help=REASONING_HELP
+            )
+            if st.button("Test connection", key="test_button", width="stretch"):
+                _test_connection(model_choice, custom_route, custom_base, api_key, reasoning)
+        if model_choice != "No AI":
             st.caption(SLOW_MODEL_NOTE)
 
         if st.button("Check script", key="run_button", type="primary", width="stretch"):
-            _start_run(input_mode, uploads, model_choice, custom_route, custom_base, api_key)
+            _start_run(
+                input_mode, uploads, model_choice, custom_route, custom_base, api_key, reasoning
+            )
 
         state = st.session_state.get("canon_run")
         if state and state.get("manifest", {}).get("complete"):

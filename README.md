@@ -32,6 +32,7 @@ Add a key to `.env` only for the model you use. `GEMINI_API_KEY` is free; `DEEPS
 python -m canon doctor --input samples/ravenscar
 python -m canon run --input samples/ravenscar --out out/s --no-model
 python -m canon run --input samples/ravenscar --out out/s --model gemini/gemini-3.5-flash-lite
+python -m canon smoke --model openai/<model> --base-url <url> --api-key-env MY_KEY   # 5-second check first
 python -m canon run --input show.zip --out out/x --model openai/<model> --base-url <url> --api-key-env MY_KEY
 python -m canon patch --run out/s --approvals approvals.json
 streamlit run app.py
@@ -41,7 +42,10 @@ python -m pytest tests -q
 - Run `doctor` first on any new show: it reports parse coverage and the format report. The parser expects the script format of the input pack (scene heading, scene start/end, `**SPEAKER (tone):**`, `Start: | End:`).
 - A run writes `findings.csv`, `cast.csv`, `summary.md`, `report.html` and `manifest.json` (calls, tokens, seconds, cost).
 - `patch` needs `approvals.json` from the app or written by hand, e.g. `{"F0003": true}`. Without it, it stops with an error.
-- `--model` swaps the judge; `--base-url` and `--api-key-env` point at any OpenAI-compatible endpoint.
+- `--model` swaps the judge (`openai/`, `anthropic/`, `gemini/` or `deepseek/` + the model name); `--base-url` and `--api-key-env` point at any OpenAI-compatible endpoint, or a gateway in front of Claude.
+- `--reasoning auto|off|low|medium|high` sets how hard the model thinks on the names and spelling checks (`auto` is the measured default). `--param key=value` adds any other request field.
+- If an endpoint rejects a field (`max_tokens` instead of `max_completion_tokens`, an output limit, a reasoning setting, JSON mode), Canon adjusts once, remembers it for the run, and lists it under `note:`.
+- In the app, **Other model** has the same settings plus a **Test connection** button.
 
 ## How to use the app
 

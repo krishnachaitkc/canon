@@ -33,7 +33,14 @@ load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 _STATS: dict[str, dict] = {}
 _SWITCHES: list[str] = []
+# What Canon learned about an endpoint in this run (a parameter it rejects, its output cap), so
+# later calls send an accepted request first instead of failing once each.
+_ADAPT: dict[tuple, dict] = {}
 _LOCK = threading.Lock()
+REASONING_LEVELS = ("auto", "off", "low", "medium", "high")
+_TOKEN_WORDS = ("max_tokens", "max_completion_tokens", "max_output_tokens", "output tokens", "completion tokens")
+_LIMIT_WORDS = ("too large", "at most", "exceed", "maximum", "less than or equal", "<=")
+_REASONING_FIELDS = ("thinking", "reasoning_effort", "output_config")
 _PACE = {
     "deepseek": [0.0, 0.0],
     "openai": [0.0, 0.0],
@@ -120,6 +127,7 @@ def reset_stats() -> None:
     with _LOCK:
         _STATS.clear()
         _SWITCHES.clear()
+        _ADAPT.clear()
 
 
 def get_stats() -> dict[str, dict]:
@@ -197,6 +205,15 @@ def _log_switch(stage: str, route: str, reason: str) -> None:
     _LOG.warning("[model switch in %s] %s", stage, reason)
 
 
+def _note(message: str) -> None:
+    """Record a one-time adjustment (shown with the run's notes), once per message."""
+    with _LOCK:
+        if message in _SWITCHES:
+            return
+        _SWITCHES.append(message)
+    _LOG.warning(message)
+
+
 def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
@@ -256,9 +273,14 @@ def _one_line(text: str | None, limit: int = 500) -> str:
     return value if len(value) <= limit else value[: limit - 1].rstrip() + "\u2026"
 
 
-def _http_failed(route: str, provider: str, status: int, message: str) -> LLMFailed:
+def _http_failed(
+    route: str, provider: str, status: int, message: str, base_url: str | None = None
+) -> LLMFailed:
     """Turn an HTTP failure into a short cause, a kind and a useful next step."""
     name = _provider_name(provider)
+    if base_url:
+        # A gateway is not the provider itself: name the host the request went to.
+        name = re.sub(r"^https?://", "", base_url).split("/")[0] or name
     lowered = message.lower()
     detail = _one_line(message)
     if status in (401, 403) or (
@@ -364,9 +386,40 @@ def get_key(provider: str, key_env: str | None = None) -> str:
     return value
 
 
-def _cache_key(route: str, think: bool, prompt: str) -> str:
+def _cache_key(route: str, think: bool, prompt: str, reasoning: str | None = None) -> str:
     flag = "thinking" if think else "plain"
+    if reasoning and reasoning != "auto":
+        flag += f"-{reasoning}"
     return hashlib.sha256(f"{route}\n{flag}\n{prompt}".encode()).hexdigest()
+
+
+def _reasoning_level(stage: str, reasoning: str | None) -> tuple[bool, str | None]:
+    """(think, level) for a stage. `auto` keeps the measured default: think on names and spelling."""
+    level = (reasoning or "auto").lower()
+    if level not in REASONING_LEVELS:
+        raise ValueError(f"Reasoning must be one of {', '.join(REASONING_LEVELS)}, got {reasoning!r}")
+    if level == "off":
+        return False, "off"
+    think = stage in THINK_STAGES
+    if level == "auto":
+        return think, None
+    return think, level if think else None
+
+
+def _anthropic_url(base_url: str | None) -> str:
+    if not base_url:
+        return "https://api.anthropic.com/v1/messages"
+    base = base_url.rstrip("/")
+    if base.endswith("/messages"):
+        return base
+    return base + ("/messages" if base.endswith("/v1") else "/v1/messages")
+
+
+def _limit_from(message: str, current: int) -> int:
+    """The output cap a provider names in its error, else half the current request."""
+    numbers = [int(n) for n in re.findall(r"\d{4,7}", message)]
+    below = [n for n in numbers if 1024 <= n < current]
+    return max(below) if below else max(1024, current // 2)
 
 
 def _strip_fences(text: str) -> str:
@@ -409,7 +462,11 @@ def _build_request(
     base_url: str | None,
     extra: dict,
     drop_format: bool,
+    level: str | None = None,
+    token_key: str = "max_tokens",
+    drop_reasoning: bool = False,
 ):
+    """One provider request. `level` is None (Canon's default), "off", or low/medium/high."""
     extra = dict(extra or {})
     if provider == "deepseek":
         base = (base_url or BASE_URLS["deepseek"]).rstrip("/")
@@ -418,7 +475,7 @@ def _build_request(
         body = {
             "model": name,
             "messages": [{"role": "user", "content": text}],
-            "max_tokens": max_tokens,
+            token_key: max_tokens,
             "thinking": {"type": "enabled" if think else "disabled"},
         }
         if not drop_format:
@@ -430,9 +487,11 @@ def _build_request(
         body = {
             "model": name,
             "messages": [{"role": "user", "content": text}],
-            "max_tokens": max_tokens,
+            token_key: max_tokens,
         }
-        if name.startswith("gpt-6"):
+        if level in ("low", "medium", "high"):
+            body["reasoning_effort"] = level
+        elif name.startswith("gpt-6"):
             body["reasoning_effort"] = "medium" if think else "none"
         if not drop_format:
             body["response_format"] = {"type": "json_object"}
@@ -449,8 +508,11 @@ def _build_request(
                 "temperature": 0.2,
             },
         }
+        if level and not drop_reasoning:
+            gemini_level = "low" if level == "off" else level
+            body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": gemini_level}
     elif provider == "anthropic":
-        url = "https://api.anthropic.com/v1/messages"
+        url = _anthropic_url(base_url)
         headers = {
             "Content-Type": "application/json",
             "x-api-key": key,
@@ -461,8 +523,19 @@ def _build_request(
             "max_tokens": max_tokens,
             "messages": [{"role": "user", "content": [{"type": "text", "text": text}]}],
         }
+        # Current Claude models think adaptively and take depth from effort; thinking cannot be
+        # switched off on every model, so "off" asks for the lowest effort instead.
+        if level == "off":
+            body["output_config"] = {"effort": "low"}
+        elif level:
+            body["thinking"] = {"type": "adaptive"}
+            body["output_config"] = {"effort": level}
     else:
         raise LLMFailed(f"Unknown provider {provider}")
+    if drop_reasoning:
+        for field_name in _REASONING_FIELDS:
+            body.pop(field_name, None)
+        body.get("generationConfig", {}).pop("thinkingConfig", None)
     body.update(extra)
     return url, headers, body
 
@@ -563,13 +636,14 @@ def _call_model(
     api_key_env: str | None,
     extra: dict,
     use_cache: bool,
+    reasoning: str | None = None,
 ):
     provider, name = parse_route(route)
+    think, level = _reasoning_level(stage, reasoning)
     if provider == "fake":
         return _fake(stage, route, text, schema)
 
-    think = stage in THINK_STAGES
-    cache_path = CACHE_DIR / f"{_cache_key(route, think, text)}.json"
+    cache_path = CACHE_DIR / f"{_cache_key(route, think, text, reasoning)}.json"
     if use_cache and cache_path.exists():
         try:
             with open(cache_path, encoding="utf-8") as fh:
@@ -583,18 +657,33 @@ def _call_model(
 
     # A reasoning judge on a 12-spelling group can think past 20,000 tokens (seen on the pack),
     # so it starts at 32,000 and doubles once.
+    adapt_key = (route, base_url or "")
+    with _LOCK:
+        adapt = dict(_ADAPT.get(adapt_key, {}))
+    token_cap = adapt.get("token_cap")
+    token_key = adapt.get("token_key", "max_tokens")
+    drop_reasoning = adapt.get("drop_reasoning", False)
     max_tokens = 32000 if think else 8000
+    if token_cap:
+        max_tokens = min(max_tokens, token_cap)
     current_text = text
     transport_attempt = 0
     invalid_attempt = 0
     rate_attempt = 0
     length_retried = False
-    drop_format = False
-    format_retry_used = False
+    drop_format = adapt.get("drop_format", False)
+    format_retry_used = drop_format
+    token_key_retried = token_key != "max_tokens"
+    reasoning_retried = drop_reasoning
+    token_shrinks = 0
     http_attempts = 0
     started = time.time()
     last_tokens = {"input": 0, "output": 0, "cache_hit": 0, "reasoning": 0}
     last_content = ""
+
+    def learn(**fields) -> None:
+        with _LOCK:
+            _ADAPT.setdefault(adapt_key, {}).update(fields)
 
     while True:
         url, headers, body = _build_request(
@@ -607,6 +696,9 @@ def _call_model(
             base_url,
             extra,
             drop_format,
+            level,
+            token_key,
+            drop_reasoning,
         )
         _pace(provider)
         http_attempts += 1
@@ -662,7 +754,18 @@ def _call_model(
                         detail=f"{route} hit the token limit twice (max_tokens={max_tokens}).",
                         hint="Run again, or switch to a model with a larger output limit.",
                     )
-                max_tokens *= 2
+                doubled = max_tokens * 2
+                if token_cap:
+                    doubled = min(doubled, token_cap)
+                if doubled <= max_tokens:
+                    raise LLMFailed(
+                        f"{_provider_name(provider)} ran out of room before it finished its answer.",
+                        kind="response",
+                        route=route,
+                        detail=f"{route} hit its output limit (max_tokens={max_tokens}).",
+                        hint="Switch to a model with a larger output limit, or run Code only.",
+                    )
+                max_tokens = doubled
                 length_retried = True
                 _bump(stage, retries=1)
                 continue
@@ -775,17 +878,56 @@ def _call_model(
             continue
 
         message = _sanitize(response.text, key)
-        if (
-            provider == "openai"
-            and status in (400, 422)
-            and not format_retry_used
-            and "response_format" in message.lower()
-        ):
-            drop_format = True
-            format_retry_used = True
-            _bump(stage, retries=1)
-            continue
-        raise _http_failed(route, provider, status, message)
+        lowered = message.lower()
+        if status in (400, 422):
+            # Endpoints differ in what they accept. Each fix is tried once, remembered for the
+            # rest of the run, and listed in the run's notes, so nothing changes silently.
+            if (
+                provider in ("openai", "deepseek")
+                and not token_key_retried
+                and token_key == "max_tokens"
+                and "max_completion_tokens" in lowered
+            ):
+                token_key, token_key_retried = "max_completion_tokens", True
+                learn(token_key=token_key)
+                _note(f"adjusted: {route} wants max_completion_tokens instead of max_tokens")
+                _bump(stage, retries=1)
+                continue
+            if (
+                token_shrinks < 3
+                and max_tokens > 1024
+                and any(word in lowered for word in _TOKEN_WORDS)
+                and any(word in lowered for word in _LIMIT_WORDS)
+            ):
+                max_tokens = token_cap = _limit_from(lowered, max_tokens)
+                token_shrinks += 1
+                learn(token_cap=token_cap)
+                _note(f"adjusted: {route} allows at most {token_cap} output tokens")
+                _bump(stage, retries=1)
+                continue
+            if (
+                provider in ("openai", "deepseek")
+                and not format_retry_used
+                and "response_format" in lowered
+            ):
+                drop_format = format_retry_used = True
+                learn(drop_format=True)
+                _bump(stage, retries=1)
+                continue
+            sent_reasoning = any(field_name in body for field_name in _REASONING_FIELDS) or (
+                "thinkingConfig" in body.get("generationConfig", {})
+            )
+            if (
+                sent_reasoning
+                and not reasoning_retried
+                and any(word in lowered for word in ("reasoning", "effort", "thinking", "output_config"))
+            ):
+                drop_reasoning = reasoning_retried = True
+                learn(drop_reasoning=True)
+                _note(f"adjusted: {route} did not accept the reasoning setting; running without it")
+                _bump(stage, retries=1)
+                continue
+        raise _http_failed(route, provider, status, message, base_url)
 
 
 def _fake(stage: str, route: str, text: str, schema):
@@ -817,7 +959,9 @@ def generate(
     extra: dict | None = None,
     no_fallback: bool = False,
     use_cache: bool = True,
+    reasoning: str | None = None,
 ):
+    _reasoning_level(stage, reasoning)  # reject an unknown level before any call
     text = prompt + JSON_RULE
     chain = list(models) if models else list(ROUTES.get(stage, []))
     if no_fallback:
@@ -834,7 +978,7 @@ def generate(
     for route in chain:
         try:
             return _call_model(
-                stage, route, text, schema, base_url, api_key_env, extra or {}, use_cache
+                stage, route, text, schema, base_url, api_key_env, extra or {}, use_cache, reasoning
             )
         except _NextModel as exc:
             reason = str(exc)
