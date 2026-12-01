@@ -624,3 +624,27 @@ def test_gemini_without_any_key_says_so_plainly_and_checks_with_code(monkeypatch
     assert not at.exception
     assert at.session_state["canon_run"]["checker"] == "Code only (no Gemini key)"
     assert any("no Gemini key stored" in w.value for w in at.warning)
+
+
+def test_ask_the_ai_fresh_ignores_saved_answers_for_that_check_only(monkeypatch):
+    from canon import llm
+
+    seen = []
+
+    def spy(input_source, out_dir, **kwargs):
+        seen.append(llm.READ_CACHE)
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr("canon.pipeline.run", spy)
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    at.radio(key="input_mode").set_value("Sample show")
+    at.radio(key="method").set_value("Code + AI").run()
+    at.radio(key="model_choice").set_value("Gemini").run()
+    at.toggle(key="fresh").set_value(True)
+    at.button(key="run_button").click().run()
+    at.toggle(key="fresh").set_value(False)
+    at.button(key="run_button").click().run()
+
+    assert seen[0] is False  # fresh: saved answers ignored
+    assert True in seen[1:]  # off again: saved answers used
+    assert llm.READ_CACHE is True  # always restored

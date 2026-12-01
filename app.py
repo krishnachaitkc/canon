@@ -698,6 +698,7 @@ def _start_run(
     reasoning: str = "auto",
     checker: str | None = None,
     notice: str = "",
+    fresh: bool = False,
 ) -> bool:
     api_key = (api_key or "").strip()
     try:
@@ -786,7 +787,11 @@ def _start_run(
                 )
             try:
                 with RUN_LOCK:
-                    result = run(input_path, out_dir, api_key_env=api_key_env, **kwargs)
+                    llm.READ_CACHE = not fresh
+                    try:
+                        result = run(input_path, out_dir, api_key_env=api_key_env, **kwargs)
+                    finally:
+                        llm.READ_CACHE = True
             finally:
                 _set_progress(None)
             box.update(
@@ -1068,7 +1073,17 @@ def _sidebar() -> None:
                 else:
                     st.warning("Paste an API key first.")
             _connection_panel(api_key, extra)
+        fresh = False
         if model_choice != "No AI":
+            fresh = st.toggle(
+                "Ask the AI fresh",
+                False,
+                key="fresh",
+                help=(
+                    "Off: a script checked before reuses the AI's saved answers, so it is fast. "
+                    "On: this check ignores them and asks the AI again."
+                ),
+            )
             st.caption(SLOW_MODEL_NOTE)
 
         if st.button("Check script", key="run_button", type="primary", width="stretch"):
@@ -1110,7 +1125,7 @@ def _sidebar() -> None:
             if go:
                 _start_run(
                     input_mode, uploads, model_choice, custom_route, custom_base, api_key,
-                    reasoning, checker=checker, notice=notice,
+                    reasoning, checker=checker, notice=notice, fresh=fresh,
                 )
 
         state = st.session_state.get("canon_run")
