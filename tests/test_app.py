@@ -639,11 +639,12 @@ def test_saved_answers_are_always_reused_and_there_is_no_fresh_switch(monkeypatc
     assert llm.READ_CACHE is True
 
 
-def test_description_button_lists_every_place_of_the_error_and_closes_again():
+def test_description_button_opens_a_popup_listing_every_place_of_the_error():
     at = AppTest.from_file(str(APP), default_timeout=180).run()
     _click(at, "Try the sample now").run(timeout=180)
     cards = build_cards(at.session_state["canon_run"]["result"])
-    assert len([b for b in at.button if b.label == "Description ▾"]) == len(cards)
+    assert len([b for b in at.button if b.label == "Description"]) == len(cards)
+    assert "**Where it happens**" not in " ".join(m.value for m in at.markdown)  # not on the card
 
     run_id = at.session_state["canon_run"]["run_id"]
     card = max(cards, key=lambda c: len(c.findings))
@@ -654,9 +655,8 @@ def test_description_button_lists_every_place_of_the_error_and_closes_again():
     lines = canon_app.location_lines(card)
     assert lines and f"**Where it happens** · {len(lines)}" in shown
     assert all(f"**Episode {ep}**" in shown for ep, _ in lines)
-    assert at.button(key=f"descbtn|{run_id}|{card.id}").label == "Hide description ▴"
 
-    at.button(key=f"descbtn|{run_id}|{card.id}").click().run()
+    at.run()  # any other click closes the window
     assert "**Where it happens**" not in " ".join(m.value for m in at.markdown)
 
 

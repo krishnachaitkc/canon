@@ -1278,15 +1278,8 @@ def _draw_card(card, run_id: str, fix: dict, hand: dict) -> None:
             if buttons[0].button(label, key=f"fixall|{run_id}|{card.id}"):
                 _set_fixes(run_id, card.fixable, not all_on)
                 st.rerun()
-        open_key = f"desc|{run_id}|{card.id}"
-        is_open = bool(st.session_state.get(open_key))
         slot = buttons[1] if card.fixable else buttons[0]
-        if slot.button(
-            "Hide description ▴" if is_open else "Description ▾", key=f"descbtn|{run_id}|{card.id}"
-        ):
-            st.session_state[open_key] = not is_open
-            st.rerun()
-        if is_open:
+        if slot.button("Description", key=f"descbtn|{run_id}|{card.id}"):
             _description(card)
 
 
@@ -1311,7 +1304,9 @@ def location_lines(card) -> list[tuple[int, str]]:
     return [(ep, line) for ep, _, line in rows]
 
 
+@st.dialog("Description", width="large")
 def _description(card) -> None:
+    st.subheader(card.title)
     try:
         rows = location_lines(card)
     except Exception:  # a location that can't be described must never break the page
