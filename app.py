@@ -1269,7 +1269,6 @@ def _draw_card(card, run_id: str, fix: dict, hand: dict) -> None:
         count = f"{len(card.places)} place{'s' if len(card.places) != 1 else ''}"
         episodes = _episodes_text(card.episodes)
         st.caption(f"{count} · {episodes}" if episodes else count)
-        st.caption(card.how_found)
         buttons = st.columns(2)
         if card.fixable:
             all_on = all(fix.get(fid) for fid in card.fixable)
