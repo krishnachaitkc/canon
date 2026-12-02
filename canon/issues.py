@@ -10,6 +10,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
+from .joins import PLACE_HINT, PLACE_WHY
+
 KIND_LABELS = {
     "name": "NAME",
     "voice": "VOICE",
@@ -402,12 +404,63 @@ def _voice_card(key: str, findings: list, groups: dict, stats: dict) -> Card:
     )
 
 
+DOUBT_PLACE = "The place changes across the cut"
+DOUBT_NOTES = re.compile(r'The notes name the time \("([^"]+)"\)')
+
+
+def _time_doubt(findings: list) -> str:
+    """Why a day/night flip may be intended, in plain words, or "" when it is surely a mistake.
+
+    Only when every cut on the card is in doubt: one certain cut is enough to show the flip
+    is real.
+    """
+    from .parse import split_heading
+
+    if not findings or any(f.source != "check" for f in findings):
+        return ""
+    first = findings[0]
+    text = first.suggestion or ""
+    if DOUBT_PLACE in text:
+        parts = str(first.context or "").split(" | ")
+        places = [split_heading(part)[1] for part in parts] if len(parts) == 2 else []
+        moved = f" ({places[0]} → {places[1]})" if len(places) == 2 and all(places) else ""
+        return (
+            f" But the place changes{moved}, so time may have passed. If so, this is not "
+            "a mistake: leave it."
+        )
+    notes = DOUBT_NOTES.search(text)
+    if notes:
+        return (
+            f' But the notes mention the light ("{notes.group(1)}"), so the change may be on '
+            "purpose. If so, leave it."
+        )
+    return " If time passes between the two places, this is not a mistake."
+
+
+def _time_scenes(findings: list) -> list[tuple[str, str]]:
+    """The scenes the card is about, in story order, with their time of day."""
+    seen: dict[str, str] = {}
+    for f in findings:
+        left, right = (f.where.split(" -> ") + ["", ""])[:2]
+        times = (f.found.split(" -> ") + ["", ""])[:2]
+        for label, time in ((left, times[0]), (right, times[1])):
+            word_ = time.split(" ")[0] if time else ""
+            if label and word_ and label not in seen:
+                seen[label] = word_
+    return sorted(seen.items(), key=lambda item: _natural_scene(item[0]))
+
+
+def _natural_scene(label: str) -> tuple[int, int]:
+    numbers = [int(n) for n in re.findall(r"\d+", label)]
+    return (numbers + [0, 0])[0], (numbers + [0, 0])[1]
+
+
 def _time_card(key: str, findings: list) -> Card:
     first = findings[0]
     edit = first.edit
     fixable = tuple(f.id for f in findings if is_fixable(f))
     episodes = tuple(sorted({int(f.ep) for f in findings if f.ep}))
-    caution = " If time passes between the two places, this is not a mistake."
+    caution = _time_doubt(findings)
     left, right = (first.where.split(" -> ") + ["", ""])[:2]
     left_label, right_label = _scene_short(left), _scene_short(right)
     times = (first.found.split(" -> ") + ["", ""])[:2]
@@ -428,10 +481,17 @@ def _time_card(key: str, findings: list) -> Card:
                 f"Fix: {target} → {edit.new}."
             )
         title = f"{target}: {edit.old} → {edit.new}"
-        if len(findings) > 1:
+        scenes = _time_scenes(findings)
+        if len(findings) > 1 and len(scenes) >= 3:
+            listed = _join_and([f"{_scene_short(label)} is {time}" for label, time in scenes])
+            problem = (
+                f"{listed}, but the script says they are one continuous moment. "
+                f"The sky would go from {edit.new.lower()} to {edit.old.lower()} and back."
+            )
+        elif len(findings) > 1:
             problem = (
                 f"{target_short} is {edit.old} between {edit.new} scenes that continue the same moment. "
-                "The picture would jump."
+                f"The sky would go from {edit.new.lower()} to {edit.old.lower()} and back."
             )
         else:
             match = re.search(r'notes say "([^"]+)"', first.suggestion or "")
@@ -447,15 +507,23 @@ def _time_card(key: str, findings: list) -> Card:
                 lead = f"The script calls the cut {left_label} → {right_label} continuous"
             problem = (
                 f"{lead}, but {left_label} is {early} and {right_label} is {late}. "
-                f"The picture would jump from {early.lower()} to {late.lower()}."
+                f"The sky would jump from {early.lower()} to {late.lower()} in the same moment."
             )
         both = len(findings) > 1 or "also differs" in (first.suggestion or "")
-        if both:
+        matching = [label for label, time in scenes if time == edit.new]
+        if both and len(scenes) >= 3 and matching:
+            why = (
+                f"{word(len(matching)).capitalize()} of the {word(len(scenes))} scenes are {edit.new}, "
+                f"so changing only {target_short} makes them all match."
+            )
+        elif both:
             why = f"Canon suggests {edit.new} to match the scenes on both sides."
         elif target_short == right_label:
-            why = f"Canon suggests {edit.new} to match the scene before it."
+            why = f"{target_short} continues {left_label}, which is {edit.new}, so it becomes {edit.new} too."
         else:
-            why = f"Canon suggests {edit.new} to match the scene after it."
+            why = f"{target_short} runs straight into {right_label}, which is {edit.new}, so it becomes {edit.new} too."
+        if caution:
+            why = f"Only if it really is the same moment: {why}"
     else:
         sentence = safe_text(first.found)
         title = first.found.replace(" -> ", " → ")
@@ -483,32 +551,66 @@ def _time_card(key: str, findings: list) -> Card:
     )
 
 
-def _place_card(key: str, finding) -> Card:
+def _place_card(key: str, findings: list) -> Card:
+    """A building named two ways in one moment. With a show-wide majority name the card offers
+    the one-word heading fix; without one, a person decides by hand."""
+    finding = findings[0]
     found = getattr(finding, "found", "")
     before, after = (found.split(" -> ") + ["", ""])[:2]
-    sentence = (
-        f"The same moment is {_article(before)} {before} before the cut and "
-        f"{_article(after)} {after} after it. Pick one and fix the heading."
-    )
-    problem = (
-        f"In one continuous moment the building is {_article(before)} {before} before the cut "
-        f"and {_article(after)} {after} after it. The video would draw two different buildings."
-    )
-    why = "Canon can't tell which name is right. Pick one and edit the heading."
+    fixable = tuple(f.id for f in findings if is_fixable(f))
+    hint = ""
+    for f in findings:
+        suggestion = getattr(f, "suggestion", "") or ""
+        if PLACE_HINT in suggestion:
+            hint = suggestion[suggestion.find(PLACE_HINT):]
+            break
+        if PLACE_WHY in suggestion:
+            # "Why by hand: the show uses both names..." -> "The show uses both names..."
+            reason = suggestion[suggestion.find(PLACE_WHY) + len(PLACE_WHY):].strip()
+            hint = reason[:1].upper() + reason[1:]
+            break
+    edit = next((f.edit for f in findings if is_fixable(f)), None)
+    if edit is not None:
+        label = edit.at.removesuffix(".heading").replace(".S", " S")
+        side = "on both sides of it" if len(findings) > 1 else "across the cut"
+        title = f"{label}: {edit.old} → {edit.new}"
+        sentence = (
+            f"{label} calls the building {_article(edit.old)} {edit.old}, but the same moment is "
+            f"{_article(edit.new)} {edit.new} {side}. Fix: {label} → {edit.new}."
+        )
+        problem = (
+            f"In one continuous moment the building is {_article(edit.old)} {edit.old} in {label} "
+            f"and {_article(edit.new)} {edit.new} {side}. The video would draw two different buildings."
+        )
+        why = hint
+    else:
+        title = f"{before} or {after}?" if after else found
+        sentence = (
+            f"The same moment is {_article(before)} {before} before the cut and "
+            f"{_article(after)} {after} after it. Pick one and fix the heading."
+        )
+        problem = (
+            f"In one continuous moment the building is {_article(before)} {before} before the cut "
+            f"and {_article(after)} {after} after it. The video would draw two different buildings."
+        )
+        why = hint or (
+            "Read the two scenes. If it is one building, use the same name in both headings. "
+            "If the characters really go somewhere else, choose 'Not a problem'."
+        )
     return Card(
         id=key,
         kind="place",
-        lane="hand",
-        title=f"{before} or {after}?" if after else found,
-        sentence=sentence,
+        lane=_lane(findings, fixable),
+        title=title,
+        sentence=safe_text(sentence),
         where="seen",
-        places=(finding.id,),
-        fixable=(),
-        episodes=(int(finding.ep),) if finding.ep else (),
-        how_found=_badge([finding]),
+        places=tuple(f.id for f in findings),
+        fixable=fixable,
+        episodes=tuple(sorted({int(f.ep) for f in findings if f.ep})),
+        how_found=_badge(findings),
         problem=safe_text(problem),
         why=safe_text(why),
-        findings=(finding,),
+        findings=tuple(findings),
     )
 
 
@@ -645,6 +747,10 @@ def _card_key(finding) -> str:
             return f"time:{edit.at}|{edit.old}|{edit.new}"
         if group == "time":
             return f"time:{finding.id}"
+        if is_fixable(finding):
+            # Two cuts around one odd heading share one fix, so they share one card.
+            edit = finding.edit
+            return f"place:{edit.at}|{edit.old}|{edit.new}"
         return f"place:{finding.id}"
     if detector == "spelling":
         return f"typo:{group or finding.found}"
@@ -674,7 +780,7 @@ def build_cards(result: dict) -> list[Card]:
             if key.startswith("time:"):
                 cards.append(_time_card(key, grouped))
             else:
-                cards.append(_place_card(key, first))
+                cards.append(_place_card(key, grouped))
         elif first.detector == "spelling":
             cards.append(_typo_card(key, grouped))
         elif first.detector == "format":
