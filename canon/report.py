@@ -2,7 +2,6 @@
 
 import csv
 import html
-from collections import Counter
 from pathlib import Path
 
 from .findings import SEVERITY_ORDER, episode_ranges

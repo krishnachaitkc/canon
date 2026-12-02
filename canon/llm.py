@@ -694,7 +694,6 @@ def _call_model(
     http_attempts = 0
     started = time.time()
     last_tokens = {"input": 0, "output": 0, "cache_hit": 0, "reasoning": 0}
-    last_content = ""
 
     def learn(**fields) -> None:
         with _LOCK:
@@ -756,7 +755,6 @@ def _call_model(
                 continue
 
             last_tokens = tokens
-            last_content = content
             _bump(
                 stage,
                 input_tokens=tokens["input"],

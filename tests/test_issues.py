@@ -747,7 +747,7 @@ def test_the_reason_never_overstates_the_choice():
 
 
 def test_how_to_decide_matches_what_the_place_card_offers():
-    from canon.issues import _card_key, _place_card
+    from canon.issues import _place_card
 
     edit = Edit(at="E04.S01.heading", old="chapel", new="cathedral")
     with_fix = _place_card("place:x", [_place_finding("F1", "E03 S03 -> E04 S01", "cathedral -> chapel", HINT, edit)])

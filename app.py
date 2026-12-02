@@ -32,7 +32,6 @@ from canon.issues import (
     LANE_TITLES,
     LANES,
     SEVERITY_WHERE,
-    WHERE_LABELS,
     ai_changes,
     build_cards,
     by_hand_rows,
@@ -525,49 +524,12 @@ def _fix_key(run_id: str, finding_id: str) -> str:
     return f"fix|{run_id}|{finding_id}"
 
 
-def _hand_key(run_id: str, card_id: str) -> str:
-    return f"hand|{run_id}|{card_id}"
-
-
 def _spell_key(run_id: str, group_id: str) -> str:
     return f"spelling|{run_id}|{group_id}"
 
 
 def _fix_widget(run_id: str, finding_id: str) -> str:
     return f"wfix|{run_id}|{finding_id}"
-
-
-def _hand_widget(run_id: str, card_id: str) -> str:
-    return f"whand|{run_id}|{card_id}"
-
-
-def _spell_widget(run_id: str, group_id: str) -> str:
-    return f"wspell|{run_id}|{group_id}"
-
-
-def _sync_fix(run_id: str, finding_id: str) -> None:
-    st.session_state[_fix_key(run_id, finding_id)] = bool(
-        st.session_state.get(_fix_widget(run_id, finding_id))
-    )
-
-
-def _sync_choice(run_id: str, group_id: str) -> None:
-    value = st.session_state.get(_spell_widget(run_id, group_id))
-    if value:
-        st.session_state[_spell_key(run_id, group_id)] = value
-
-
-def _sync_hand(run_id: str, card_id: str) -> None:
-    value = st.session_state.get(_hand_widget(run_id, card_id))
-    if value in HAND_OPTIONS:
-        st.session_state[_hand_key(run_id, card_id)] = value
-
-
-def _sync_fixes(run_id: str, widget_id: str, finding_ids: Sequence[str]) -> None:
-    """One tick box can stand for several places that make the same change."""
-    value = bool(st.session_state.get(_fix_widget(run_id, widget_id)))
-    for finding_id in finding_ids:
-        st.session_state[_fix_key(run_id, finding_id)] = value
 
 
 def change_groups(card) -> list[list]:
@@ -1304,15 +1266,9 @@ def _draw_card(card, run_id: str, fix: dict, hand: dict) -> None:
         top[1].badge(chip, color=color)
         st.markdown(f"**{card.title}**")
         st.markdown(f"**Problem:** {card.problem}")
-        st.markdown(f"**{_why_label(card)}:** {card.why}")
         count = f"{len(card.places)} place{'s' if len(card.places) != 1 else ''}"
         episodes = _episodes_text(card.episodes)
         st.caption(f"{count} · {episodes}" if episodes else count)
-        example = next((item for item in card.findings if item.context), None)
-        if example is not None and card.kind in ("time", "place"):
-            st.caption("Headings: " + _md(_cut(example.context)))
-        elif example is not None:
-            st.caption("Example: " + _place_line(example))
         st.caption(card.how_found)
         buttons = st.columns(2)
         if card.fixable:
@@ -1322,10 +1278,6 @@ def _draw_card(card, run_id: str, fix: dict, hand: dict) -> None:
             if buttons[0].button(label, key=f"fixall|{run_id}|{card.id}"):
                 _set_fixes(run_id, card.fixable, not all_on)
                 st.rerun()
-
-
-def _why_label(card) -> str:
-    return "What to do" if card.lane == "hand" else "Why this fix"
 
 
 @functools.lru_cache(maxsize=4)
@@ -1400,121 +1352,6 @@ def cut_lines(card, facts: dict) -> list[str]:
     if notes:
         lines.append(f"**Episode {ep_b} notes:** {_md(_cut(notes, 260))}")
     return lines
-
-
-def _cut_section(card, state: dict) -> None:
-    if card.kind not in HOW_TO_DECIDE:
-        return
-    try:
-        lines = cut_lines(card, scene_facts(state["input_path"]))
-    except Exception:
-        return
-    if not lines:
-        return
-    st.markdown("  \n".join(lines))
-    st.info(f"**How to decide:** {how_to_decide(card)}")
-
-
-@st.dialog("Details", width="large")
-def _details(card) -> None:
-    state = st.session_state.get("canon_run")
-    if not state:
-        return
-    run_id = state["run_id"]
-    st.subheader(card.title)
-    st.markdown(f"**Problem:** {card.problem}")
-    st.markdown(f"**{_why_label(card)}:** {card.why}")
-    _cut_section(card, state)
-
-    if card.options and card.group_id and card.fixable:
-        current = st.session_state.get(_spell_key(run_id, card.group_id), card.default)
-        index = card.options.index(current) if current in card.options else 0
-        label = "Correct spelling:" if card.kind == "name" else "Correct label:"
-        chosen = st.selectbox(
-            label,
-            list(card.options),
-            index=index,
-            key=_spell_widget(run_id, card.group_id),
-            on_change=_sync_choice,
-            args=(run_id, card.group_id),
-        )
-        if chosen != card.default:
-            st.info(
-                f"Places already written '{card.default}' will also change to '{chosen}'."
-            )
-
-    fix = _fix_map(run_id)
-    if card.fixable:
-        changes = change_groups(card)
-        ticked = sum(1 for group in changes if all(fix.get(f.id) for f in group))
-        st.markdown(
-            f"**What changes** · {len(changes)} change{'s' if len(changes) != 1 else ''} · "
-            f"fixing {ticked}"
-        )
-        st.caption("Struck-through words are what the script says now; bold is the fix.")
-        if len(changes) > 1:
-            all_col, none_col = st.columns(2)
-            all_col.button(
-                f"Fix all {len(changes)}",
-                key=f"dialog_all|{run_id}|{card.id}",
-                on_click=_set_fixes,
-                args=(run_id, card.fixable, True),
-                width="stretch",
-            )
-            none_col.button(
-                "Fix none",
-                key=f"dialog_none|{run_id}|{card.id}",
-                on_click=_set_fixes,
-                args=(run_id, card.fixable, False),
-                width="stretch",
-            )
-        for group in changes:
-            first = group[0]
-            ids = [f.id for f in group]
-            st.checkbox(
-                change_label(group),
-                value=all(fix.get(fid) for fid in ids),
-                key=_fix_widget(run_id, first.id),
-                on_change=_sync_fixes,
-                args=(run_id, first.id, ids),
-            )
-
-    if card.lane == "hand" and not card.fixable:
-        st.markdown(f"**Where it happens** · {len(card.findings)} place{'s' if len(card.findings) != 1 else ''}")
-        for finding in card.findings:
-            if card.kind in ("time", "place"):
-                st.markdown(
-                    f"- **Ep {finding.ep} · {_clock(finding.start)}** — {_md(_cut(finding.context, 110))}"
-                )
-            elif card.kind == "voice":
-                st.markdown(
-                    f"- **Ep {finding.ep} · {_clock(finding.start)}** — first line under "
-                    f"{_md(finding.where)}"
-                )
-            else:
-                st.markdown(f"- {_place_line(finding)}")
-        current = st.session_state.get(_hand_key(run_id, card.id))
-        choice = st.radio(
-            "What will you do?",
-            HAND_OPTIONS,
-            index=HAND_OPTIONS.index(current) if current in HAND_OPTIONS else None,
-            key=_hand_widget(run_id, card.id),
-            on_change=_sync_hand,
-            args=(run_id, card.id),
-        )
-        if choice is None:
-            st.caption("Pick one so Review can show this issue as decided.")
-
-    sources = {finding.source for finding in card.findings}
-    if card.reason and sources & {"ai", "check"}:
-        st.markdown("**AI's reason**")
-        st.write(card.reason)
-    with st.expander("Technical details (IDs in the files)"):
-        st.caption(f"Issue {card.group_id or card.id} · how found: {card.how_found}")
-        for finding in card.findings:
-            st.caption(f"{finding.id} · E{finding.ep:02d} · {finding.start} · {finding.where}")
-    if st.button("Done", key=f"done|{run_id}|{card.id}", type="primary"):
-        st.rerun()
 
 
 def _visible_cards(cards: list, query: str, kinds: list[str], hide: bool, fix: dict, hand: dict) -> list:

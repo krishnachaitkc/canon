@@ -14,7 +14,6 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from . import llm
-from .config import price_for
 from .mentions import clean_surface
 from .parse import read_input
 from .pipeline import cost_usd, input_hash, run

@@ -272,7 +272,8 @@ def test_the_app_runs_the_sample_offline_and_shows_cards_and_metrics():
     shown = " ".join(markdown.value for markdown in at.markdown)
     assert all(card.title in shown for card in cards)
     assert any("**Problem:**" in markdown.value for markdown in at.markdown)
-    assert any("**Why this fix:**" in markdown.value for markdown in at.markdown)
+    assert not any("**Why this fix:**" in m.value or "**What to do:**" in m.value for m in at.markdown)
+    assert not any(c.value.startswith(("Example: ", "Headings: ")) for c in at.caption)
     assert at.checkbox == []
 
 
