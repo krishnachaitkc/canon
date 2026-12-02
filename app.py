@@ -34,6 +34,7 @@ from canon.issues import (
     SEVERITY_WHERE,
     WHERE_LABELS,
     ai_changes,
+    apart_lines,
     build_cards,
     by_hand_rows,
     change_rows,
@@ -632,12 +633,11 @@ def _clock(start: str) -> str:
 
 
 JOIN_WHERE = re.compile(r"^E(\d+) S(\d+)\s*->\s*E(\d+) S(\d+)$")
-# A scene-heading fix: the time of day (".time") or a building word in the heading (".heading").
-TIME_AT = re.compile(r"^E(\d+)\.S(\d+)\.(?:time|heading)$")
+TIME_AT = re.compile(r"^E(\d+)\.S(\d+)\.time$")
 
 
 def _changed_heading(finding) -> tuple[str, str, str] | None:
-    """For a heading fix: ('Ep 11 scene 1', that scene's full heading, 'cut Ep 10 → Ep 11')."""
+    """For a time-of-day fix: ('Ep 11 scene 1', that scene's full heading, 'cut Ep 10 → Ep 11')."""
     edit, where = finding.edit, JOIN_WHERE.match(str(finding.where or ""))
     target = TIME_AT.match(edit.at) if edit is not None else None
     parts = str(finding.context or "").split(" | ")
@@ -657,15 +657,7 @@ def _place_line(finding) -> str:
     changed = _changed_heading(finding) if finding.detector == "joins" else None
     if changed is not None:
         scene, heading, cut = changed
-        old, new = edit.old, edit.new
-        if edit.at.endswith(".heading"):
-            # The heading writes the building in capitals ("INT. CHAPEL"); show it as written.
-            from canon.edits import match_case
-
-            spot = re.search(r"(?<![A-Za-z])" + re.escape(old) + r"(?![A-Za-z])", heading, re.IGNORECASE)
-            if spot:
-                old, new = spot.group(0), match_case(spot.group(0), new)
-        return f"**{scene}** heading ({cut}) — {_before_after(heading, old, new, limit=160)}"
+        return f"**{scene}** heading ({cut}) — {_before_after(heading, edit.old, edit.new, limit=160)}"
     if finding.detector == "speakers" and edit is not None:
         line = _cut(str(finding.context or "").strip().strip('"“”').strip(), 70)
         body = f"~~{_md(edit.old)}~~ **{_md(edit.new)}**: “{_md(line)}”"
@@ -1571,6 +1563,12 @@ def _review(state: dict) -> None:
             for index, card in enumerate(kind_cards):
                 with columns[index % 3]:
                     _draw_card(card, run_id, fix, hand)
+
+    kept_apart = apart_lines(result)
+    if kept_apart:
+        with st.expander("Looked alike, kept apart"):
+            for line in kept_apart:
+                st.caption(line)
 
     st.divider()
     if st.button("Next: download →", key=f"next|{run_id}", type="primary"):
