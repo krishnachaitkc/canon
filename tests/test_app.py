@@ -637,3 +637,33 @@ def test_saved_answers_are_always_reused_and_there_is_no_fresh_switch(monkeypatc
     at.button(key="run_button").click().run()
     assert seen and all(seen)  # every run reuses saved answers (the code-only retry too)
     assert llm.READ_CACHE is True
+
+
+def test_description_button_lists_every_place_of_the_error_and_closes_again():
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    _click(at, "Try the sample now").run(timeout=180)
+    cards = build_cards(at.session_state["canon_run"]["result"])
+    assert len([b for b in at.button if b.label == "Description ▾"]) == len(cards)
+
+    run_id = at.session_state["canon_run"]["run_id"]
+    card = max(cards, key=lambda c: len(c.findings))
+    at.button(key=f"descbtn|{run_id}|{card.id}").click().run()
+
+    assert not at.exception and not at.error
+    shown = " ".join(m.value for m in at.markdown)
+    lines = canon_app.location_lines(card)
+    assert lines and f"**Where it happens** · {len(lines)}" in shown
+    assert all(f"**Episode {ep}**" in shown for ep, _ in lines)
+    assert at.button(key=f"descbtn|{run_id}|{card.id}").label == "Hide description ▴"
+
+    at.button(key=f"descbtn|{run_id}|{card.id}").click().run()
+    assert "**Where it happens**" not in " ".join(m.value for m in at.markdown)
+
+
+def test_every_sample_card_can_describe_its_places():
+    at = AppTest.from_file(str(APP), default_timeout=180).run()
+    _click(at, "Try the sample now").run(timeout=180)
+    for card in build_cards(at.session_state["canon_run"]["result"]):
+        lines = canon_app.location_lines(card)
+        assert lines, card.title
+        assert all(line.strip() for _, line in lines)

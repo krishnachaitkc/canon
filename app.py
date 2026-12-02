@@ -1278,6 +1278,54 @@ def _draw_card(card, run_id: str, fix: dict, hand: dict) -> None:
             if buttons[0].button(label, key=f"fixall|{run_id}|{card.id}"):
                 _set_fixes(run_id, card.fixable, not all_on)
                 st.rerun()
+        open_key = f"desc|{run_id}|{card.id}"
+        is_open = bool(st.session_state.get(open_key))
+        slot = buttons[1] if card.fixable else buttons[0]
+        if slot.button(
+            "Hide description ▴" if is_open else "Description ▾", key=f"descbtn|{run_id}|{card.id}"
+        ):
+            st.session_state[open_key] = not is_open
+            st.rerun()
+        if is_open:
+            _description(card)
+
+
+def location_lines(card) -> list[tuple[int, str]]:
+    """(episode, one line) for every place this error occurs, in episode and time order."""
+    rows = []
+    for group in change_groups(card):  # places with a fix: what changes, from -> to
+        first = group[0]
+        rows.append((first.ep, first.start, change_label(group)))
+    for finding in card.findings:  # places with no fix: where it is and what it says
+        if finding.id in card.fixable:
+            continue
+        head = f"**Ep {finding.ep} · {_clock(finding.start)}**"
+        if card.kind in ("time", "place"):
+            line = f"{head} — {_md(_cut(finding.context, 110))}"
+        elif card.kind == "voice":
+            line = f"{head} — first line under {_md(finding.where)}"
+        else:
+            line = _place_line(finding)
+        rows.append((finding.ep, finding.start, line))
+    rows.sort(key=lambda row: (row[0], str(row[1])))
+    return [(ep, line) for ep, _, line in rows]
+
+
+def _description(card) -> None:
+    try:
+        rows = location_lines(card)
+    except Exception:  # a location that can't be described must never break the page
+        rows = []
+    if not rows:
+        st.caption("No locations recorded for this issue.")
+        return
+    st.markdown(f"**Where it happens** · {len(rows)} {'place' if len(rows) == 1 else 'places'}")
+    episodes: dict[int, list[str]] = {}
+    for ep, line in rows:
+        episodes.setdefault(ep, []).append(line.replace(f"**Ep {ep} · ", "**", 1))  # under its Episode heading
+    for ep, lines in episodes.items():
+        numbered = "  \n".join(f"{n}. {line}" for n, line in enumerate(lines, 1))
+        st.markdown(f"**Episode {ep}**  \n{numbered}")
 
 
 @functools.lru_cache(maxsize=4)
