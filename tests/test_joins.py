@@ -61,3 +61,55 @@ def test_rooms_of_one_building_are_not_flagged(findings):
 )
 def test_which_notes_mean_real_time(notes, continuous):
     assert (bool(CONTINUOUS_NOTES.search(notes)) and not TIME_SKIP.search(notes)) == continuous
+
+
+# ---- the show-wide majority suggestion on a place card ----
+
+from collections import Counter  # noqa: E402
+
+from canon.joins import Join, place_hint  # noqa: E402
+from canon.models import Scene  # noqa: E402
+
+
+def _scene(ep, num, place, time="CONTINUOUS"):
+    return Scene(ep=ep, num=num, heading=f"INT. {place} – {time}", start=0, end=1, place=place, time=time)
+
+
+def _join(prev_place, next_place):
+    return Join(_scene(3, 3, prev_place, "DAY"), _scene(4, 1, next_place), True, "heading CONTINUOUS")
+
+
+def test_the_odd_heading_gets_the_shows_usual_name():
+    hint = place_hint(_join("CATHEDRAL AISLE", "CHAPEL"), "cathedral", "chapel", Counter(cathedral=20, chapel=2))
+
+    assert hint == (
+        "Canon suggests cathedral: the show's scene headings say cathedral 20 times and chapel 2 times. "
+        "If it is one building, change E04 S01's heading to cathedral."
+    )
+
+
+def test_the_odd_heading_can_be_before_the_cut():
+    hint = place_hint(_join("CHAPEL", "CATHEDRAL STEPS"), "chapel", "cathedral", Counter(cathedral=20, chapel=1))
+
+    assert "chapel 1 time." in hint
+    assert hint.endswith("change E03 S03's heading to cathedral.")
+
+
+@pytest.mark.parametrize(
+    "heads",
+    [
+        Counter(manor=16, castle=6),      # under 3 times as often: too close to call
+        Counter(cathedral=1, chapel=1),   # no evidence either way
+        Counter(cathedral=4, chapel=1),   # too few headings to trust
+    ],
+)
+def test_no_suggestion_without_a_clear_majority(heads):
+    usual, odd = heads.most_common(2)[0][0], heads.most_common(2)[1][0]
+    assert place_hint(_join(usual.upper(), odd.upper()), usual, odd, heads) == ""
+
+
+def test_a_name_from_the_descriptions_is_never_corrected():
+    # The street scene only mentions a church spire; its heading names no building.
+    hint = place_hint(_join("COBBLESTONE STREET", "CATHEDRAL ENTRANCE"), "church", "cathedral", Counter(cathedral=20))
+
+    assert hint == ""

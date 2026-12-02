@@ -10,6 +10,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
+from .joins import PLACE_HINT
+
 KIND_LABELS = {
     "name": "NAME",
     "voice": "VOICE",
@@ -494,7 +496,12 @@ def _place_card(key: str, finding) -> Card:
         f"In one continuous moment the building is {_article(before)} {before} before the cut "
         f"and {_article(after)} {after} after it. The video would draw two different buildings."
     )
-    why = "Canon can't tell which name is right. Pick one and edit the heading."
+    suggestion = getattr(finding, "suggestion", "") or ""
+    hint_at = suggestion.find(PLACE_HINT)
+    if hint_at >= 0:
+        why = suggestion[hint_at:]
+    else:
+        why = "Canon can't tell which name is right. Pick one and edit the heading."
     return Card(
         id=key,
         kind="place",

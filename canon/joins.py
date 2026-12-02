@@ -6,10 +6,13 @@ and night. The script contradicts itself, so this is a rule finding.
 L1 (check): on a continuous join, the building is named as two different types of the same
 kind of place (cathedral and chapel, cottage and cabin, manor and castle). Moving between two
 different places (a barn, then a cottage) is normal, so it is never flagged. Code cannot tell
-whether it is one building or two, so a person decides.
+whether it is one building or two, so a person decides. When the odd name is in a scene
+heading and the whole show's headings clearly use the other name, Canon suggests that name.
+A person still decides; nothing is changed automatically.
 """
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 
 from .models import Edit, Finding, Scene, Show
@@ -42,6 +45,12 @@ FAMILIES = {
 }
 TYPE_FAMILY = {word: family for family, words in FAMILIES.items() for word in words}
 TYPE_WORD = re.compile(r"\b(" + "|".join(sorted(TYPE_FAMILY)) + r")\b", re.IGNORECASE)
+
+# A place name is suggested only when the show's headings use it this many times as often as
+# the odd name, and in at least MIN_USUAL headings. Manor 16 vs castle 6 is too close to call.
+MAJORITY = 3
+MIN_USUAL = 5
+PLACE_HINT = "Canon suggests"
 
 
 def time_class(token: str) -> str | None:
@@ -95,6 +104,29 @@ def build_joins(show: Show) -> list[Join]:
 
 def _label(scene: Scene) -> str:
     return f"E{scene.ep:02d} S{scene.num:02d}"
+
+
+def _times(n: int) -> str:
+    return "1 time" if n == 1 else f"{n} times"
+
+
+def place_hint(join: Join, before: str, after: str, heads: Counter) -> str:
+    """'Canon suggests ...' when one name clearly wins across the show's scene headings.
+
+    Only when the odd name is written in a heading (so there is a heading to edit): a name
+    taken from a scene's descriptions, like a church spire seen from a street, is never
+    "corrected".
+    """
+    for odd, usual, scene in ((after, before, join.next), (before, after, join.prev)):
+        if heading_type(scene) != odd:
+            continue
+        if heads[usual] >= MIN_USUAL and heads[usual] >= MAJORITY * heads[odd]:
+            return (
+                f"{PLACE_HINT} {usual}: the show's scene headings say {usual} {_times(heads[usual])} "
+                f"and {odd} {_times(heads[odd])}. If it is one building, change {_label(scene)}'s "
+                f"heading to {usual}."
+            )
+    return ""
 
 
 def find_joins(show: Show) -> list[Finding]:
@@ -182,6 +214,7 @@ def find_joins(show: Show) -> list[Finding]:
             )
         )
 
+    heads = Counter(kind for scene in scene_order(show) if (kind := heading_type(scene)))
     for join in joins:
         if not join.continuous:
             continue
@@ -191,6 +224,7 @@ def find_joins(show: Show) -> list[Finding]:
             continue
         if TYPE_FAMILY[before] != TYPE_FAMILY[after]:
             continue
+        hint = place_hint(join, before, after, heads)
         findings.append(
             Finding(
                 detector="joins",
@@ -204,6 +238,7 @@ def find_joins(show: Show) -> list[Finding]:
                 suggestion=(
                     f"{join.why}: the same moment is a {before} before the cut and a {after} after it. "
                     "If it is one building, use one name."
+                    + (f" {hint}" if hint else "")
                 ),
                 context=f"{join.prev.heading} | {join.next.heading}"[:200],
                 group="building",

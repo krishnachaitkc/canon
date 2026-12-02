@@ -607,3 +607,25 @@ def test_the_header_capitals_fix_changes_only_the_label(tmp_path):
     (finding,) = format_findings(str(tmp_path))
     assert finding.edit.at == "E03.format.Scene heading"
     assert (finding.edit.old, finding.edit.new) == ("SCENE HEADING", "Scene heading")
+
+
+def test_a_place_card_passes_on_the_shows_majority_name():
+    from canon.issues import _place_card
+
+    hint = (
+        "Canon suggests cathedral: the show's scene headings say cathedral 20 times and chapel 2 times. "
+        "If it is one building, change E04 S01's heading to cathedral."
+    )
+    finding = Finding(
+        id="F0237", detector="joins", severity="visible", source="check", ep=4, scene=1,
+        start="00:00.00", where="E03 S03 -> E04 S01", found="cathedral -> chapel",
+        suggestion="heading CONTINUOUS: the same moment is a cathedral before the cut and a chapel "
+        "after it. If it is one building, use one name. " + hint,
+        group="building",
+    )
+    place = _place_card("place:F0237", finding)
+
+    assert place.why == hint
+    assert place.lane == "hand"          # still a person's decision: nothing changes by itself
+    assert place.fixable == ()
+    assert not any(term in place.why.lower() for term in BANNED)
