@@ -609,7 +609,8 @@ def test_identical_time_fixes_merge_into_one_card():
     )
 
     assert len(cards) == 1
-    assert cards[0].kind == "time" and cards[0].lane == "check"
+    # Code-proven (a certain cut, one shared fix): Ready, like the format card.
+    assert cards[0].kind == "time" and cards[0].lane == "ready"
     assert cards[0].places == ("F0001", "F0002")
     assert cards[0].sentence.startswith("Two cuts continue the same moment")
 
@@ -692,7 +693,8 @@ def test_a_place_card_with_a_clear_majority_offers_the_heading_fix():
 
     place = _place_card(_card_key(before), [before, after])
 
-    assert place.lane == "check"                           # a person still ticks Fix
+    assert place.lane == "ready"                           # code-proven; a person still presses Fix
+    assert place.how_found == "Rule"
     assert place.fixable == ("F0237", "F0238")
     assert place.title == "E04 S01: chapel → cathedral"
     assert place.sentence == (
@@ -761,3 +763,27 @@ def test_how_to_decide_matches_what_the_place_card_offers():
     )
     # "Not a problem" must be a real choice on a by-hand card.
     assert "Not a problem" in canon_app.HAND_OPTIONS
+
+
+def test_doubtful_time_cards_stay_for_a_person(recorded):
+    # The place changes at this cut, so time may have passed: never Ready.
+    time = card(build_cards(recorded), "time:E02.S01.time|DAY|NIGHT")
+    assert time.lane == "check"
+    assert time.how_found == "You decide"
+
+
+def test_details_list_each_change_once():
+    from canon.issues import _card_key, _time_card
+
+    findings = [
+        _flip("F0126", "E22 S04 -> E23 S01", "DAY (CONTINUOUS) -> NIGHT (NIGHT)"),
+        _flip("F0127", "E23 S01 -> E24 S01", "NIGHT (NIGHT) -> DAY (DAY)"),
+    ]
+    time = _time_card(_card_key(findings[0]), findings)
+    groups = canon_app.change_groups(time)
+
+    # Two cuts, one heading to change: one row, one tick box, both cuts fixed together.
+    assert [[f.id for f in g] for g in groups] == [["F0126", "F0127"]]
+    label = canon_app.change_label(groups[0])
+    assert label.endswith("same fix for 2 cuts")
+    assert "(cut " not in label

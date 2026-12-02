@@ -535,6 +535,33 @@ def _sync_hand(run_id: str, card_id: str) -> None:
         st.session_state[_hand_key(run_id, card_id)] = value
 
 
+def _sync_fixes(run_id: str, widget_id: str, finding_ids: Sequence[str]) -> None:
+    """One tick box can stand for several places that make the same change."""
+    value = bool(st.session_state.get(_fix_widget(run_id, widget_id)))
+    for finding_id in finding_ids:
+        st.session_state[_fix_key(run_id, finding_id)] = value
+
+
+def change_groups(card) -> list[list]:
+    """The card's fixable places, one group per distinct change (same location and words)."""
+    groups: dict[tuple, list] = {}
+    for finding in card.findings:
+        if finding.id not in card.fixable:
+            continue
+        edit = finding.edit
+        groups.setdefault((edit.at, edit.nth, edit.old, edit.new), []).append(finding)
+    return list(groups.values())
+
+
+def change_label(group: list) -> str:
+    """One line for one change. Several cuts that need the same fix are named once."""
+    line = _place_line(group[0])
+    if len(group) > 1:
+        line = re.sub(r" \(cut [^)]*\)", "", line, count=1)
+        line += f" · same fix for {len(group)} cuts"
+    return line
+
+
 def _set_fixes(run_id: str, finding_ids: Sequence[str], value: bool) -> None:
     for finding_id in finding_ids:
         st.session_state[_fix_key(run_id, finding_id)] = bool(value)
@@ -1269,7 +1296,8 @@ def _draw_card(card, run_id: str, fix: dict, hand: dict) -> None:
         buttons = st.columns(2)
         if card.fixable:
             all_on = all(fix.get(fid) for fid in card.fixable)
-            label = "✓ Fixing · Undo" if all_on else f"Fix all {len(card.fixable)}"
+            changes = len(change_groups(card))
+            label = "✓ Fixing · Undo" if all_on else ("Fix" if changes == 1 else f"Fix all {changes}")
             if buttons[0].button(label, key=f"fixall|{run_id}|{card.id}"):
                 _set_fixes(run_id, card.fixable, not all_on)
                 st.rerun()
@@ -1379,7 +1407,7 @@ def _details(card) -> None:
     st.markdown(f"**{_why_label(card)}:** {card.why}")
     _cut_section(card, state)
 
-    if card.options and card.group_id:
+    if card.options and card.group_id and card.fixable:
         current = st.session_state.get(_spell_key(run_id, card.group_id), card.default)
         index = card.options.index(current) if current in card.options else 0
         label = "Correct spelling:" if card.kind == "name" else "Correct label:"
@@ -1398,36 +1426,38 @@ def _details(card) -> None:
 
     fix = _fix_map(run_id)
     if card.fixable:
-        ticked = sum(1 for fid in card.fixable if fix.get(fid))
+        changes = change_groups(card)
+        ticked = sum(1 for group in changes if all(fix.get(f.id) for f in group))
         st.markdown(
-            f"**Where it changes** · {len(card.fixable)} place"
-            f"{'s' if len(card.fixable) != 1 else ''} · fixing {ticked}"
+            f"**What changes** · {len(changes)} change{'s' if len(changes) != 1 else ''} · "
+            f"fixing {ticked}"
         )
         st.caption("Struck-through words are what the script says now; bold is the fix.")
-        all_col, none_col = st.columns(2)
-        all_col.button(
-            f"Fix all {len(card.fixable)}",
-            key=f"dialog_all|{run_id}|{card.id}",
-            on_click=_set_fixes,
-            args=(run_id, card.fixable, True),
-            width="stretch",
-        )
-        none_col.button(
-            "Fix none",
-            key=f"dialog_none|{run_id}|{card.id}",
-            on_click=_set_fixes,
-            args=(run_id, card.fixable, False),
-            width="stretch",
-        )
-        for finding in card.findings:
-            if finding.id not in card.fixable:
-                continue
+        if len(changes) > 1:
+            all_col, none_col = st.columns(2)
+            all_col.button(
+                f"Fix all {len(changes)}",
+                key=f"dialog_all|{run_id}|{card.id}",
+                on_click=_set_fixes,
+                args=(run_id, card.fixable, True),
+                width="stretch",
+            )
+            none_col.button(
+                "Fix none",
+                key=f"dialog_none|{run_id}|{card.id}",
+                on_click=_set_fixes,
+                args=(run_id, card.fixable, False),
+                width="stretch",
+            )
+        for group in changes:
+            first = group[0]
+            ids = [f.id for f in group]
             st.checkbox(
-                _place_line(finding),
-                value=bool(fix.get(finding.id)),
-                key=_fix_widget(run_id, finding.id),
-                on_change=_sync_fix,
-                args=(run_id, finding.id),
+                change_label(group),
+                value=all(fix.get(fid) for fid in ids),
+                key=_fix_widget(run_id, first.id),
+                on_change=_sync_fixes,
+                args=(run_id, first.id, ids),
             )
 
     if card.lane == "hand" and not card.fixable:
@@ -1436,6 +1466,11 @@ def _details(card) -> None:
             if card.kind in ("time", "place"):
                 st.markdown(
                     f"- **Ep {finding.ep} · {_clock(finding.start)}** — {_md(_cut(finding.context, 110))}"
+                )
+            elif card.kind == "voice":
+                st.markdown(
+                    f"- **Ep {finding.ep} · {_clock(finding.start)}** — first line under "
+                    f"{_md(finding.where)}"
                 )
             else:
                 st.markdown(f"- {_place_line(finding)}")
@@ -1524,7 +1559,8 @@ def _review(state: dict) -> None:
         st.info("**What the AI changed:** " + " · ".join(changed) + ".")
 
     total = len(cards)
-    st.progress(decided_count(cards, fix, hand) / total if total else 0.0)
+    decided = decided_count(cards, fix, hand)
+    st.progress(decided / total if total else 0.0, text=f"Decided {decided} of {total} issues")
     st.caption(progress_text(cards, fix, hand))
 
     ready = ready_places(cards)

@@ -547,7 +547,8 @@ def _time_card(key: str, findings: list) -> Card:
     return Card(
         id=key,
         kind="time",
-        lane=_lane(findings, fixable),
+        # Code-proven: one certain cut and one shared fix. Ready, like the format card.
+        lane="ready" if fixable and any(f.source == "rule" for f in findings) else _lane(findings, fixable),
         title=title,
         sentence=sentence,
         where="seen",
@@ -611,14 +612,15 @@ def _place_card(key: str, findings: list) -> Card:
     return Card(
         id=key,
         kind="place",
-        lane=_lane(findings, fixable),
+        # A one-word heading fix the whole show agrees on is code-proven: Ready.
+        lane="ready" if fixable else _lane(findings, fixable),
         title=title,
         sentence=safe_text(sentence),
         where="seen",
         places=tuple(f.id for f in findings),
         fixable=fixable,
         episodes=tuple(sorted({int(f.ep) for f in findings if f.ep})),
-        how_found=_badge(findings),
+        how_found=HOW_FOUND["rule"] if fixable else _badge(findings),
         problem=safe_text(problem),
         why=safe_text(why),
         findings=tuple(findings),
