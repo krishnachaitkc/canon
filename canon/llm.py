@@ -35,7 +35,7 @@ MAX_NETWORK_RETRIES = 2
 MAX_SERVER_RETRIES = 3
 
 RUN_DIR: Path | None = None
-# False makes a run ignore saved answers and ask the AI again (the app's "Ask the AI fresh").
+# False makes a run ignore saved answers and ask the AI again.
 # Answers are still saved either way.
 READ_CACHE = True
 _LOG = logging.getLogger(__name__)

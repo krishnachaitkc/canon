@@ -420,7 +420,7 @@ def test_before_after_matches_whole_words_only():
 
 def test_before_after_escapes_script_markdown():
     line = canon_app._before_after("*CAMERA:* pans to Ravenscourt", "Ravenscourt", "Ravenscar")
-    assert line.startswith("\*CAMERA\:\*")
+    assert line.startswith(r"\*CAMERA\:\*")
 
 
 def test_clock_shows_minutes_and_seconds():
@@ -626,7 +626,7 @@ def test_gemini_without_any_key_says_so_plainly_and_checks_with_code(monkeypatch
     assert any("no Gemini key stored" in w.value for w in at.warning)
 
 
-def test_ask_the_ai_fresh_ignores_saved_answers_for_that_check_only(monkeypatch):
+def test_saved_answers_are_always_reused_and_there_is_no_fresh_switch(monkeypatch):
     from canon import llm
 
     seen = []
@@ -640,11 +640,8 @@ def test_ask_the_ai_fresh_ignores_saved_answers_for_that_check_only(monkeypatch)
     at.radio(key="input_mode").set_value("Sample show")
     at.radio(key="method").set_value("Code + AI").run()
     at.radio(key="model_choice").set_value("Gemini").run()
-    at.toggle(key="fresh").set_value(True)
-    at.button(key="run_button").click().run()
-    at.toggle(key="fresh").set_value(False)
-    at.button(key="run_button").click().run()
 
-    assert seen[0] is False  # fresh: saved answers ignored
-    assert True in seen[1:]  # off again: saved answers used
-    assert llm.READ_CACHE is True  # always restored
+    assert not [item for item in at.toggle if item.key == "fresh"]
+    at.button(key="run_button").click().run()
+    assert seen and all(seen)  # every run reuses saved answers (the code-only retry too)
+    assert llm.READ_CACHE is True

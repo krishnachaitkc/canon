@@ -1123,17 +1123,9 @@ def _sidebar() -> None:
                 else:
                     st.warning("Paste an API key first.")
             _connection_panel(api_key, extra)
+        # Saved AI answers are always reused: a script checked before is fast and free.
         fresh = False
         if model_choice != "No AI":
-            fresh = st.toggle(
-                "Ask the AI fresh",
-                False,
-                key="fresh",
-                help=(
-                    "Off: a script checked before reuses the AI's saved answers, so it is fast. "
-                    "On: this check ignores them and asks the AI again."
-                ),
-            )
             st.caption(SLOW_MODEL_NOTE)
 
         if st.button("Check script", key="run_button", type="primary", width="stretch"):
@@ -1259,7 +1251,7 @@ def _lane_header(lane: str, cards: list, run_id: str) -> None:
     if lane == "check":
         places = check_places(cards)
         if st.button(
-            f"Fix these too ({len(places)} places)",
+            f"Fix these too ({len(places)} {'place' if len(places) == 1 else 'places'})",
             key=f"fixcheck|{run_id}",
             disabled=not places,
         ):
@@ -1568,7 +1560,7 @@ def _review(state: dict) -> None:
     check_issues = sum(1 for card in cards if card.lane == "check")
     actions = st.columns([2, 1, 3])
     if actions[0].button(
-        f"✓ Fix all ready ({len(ready)} places)",
+        f"✓ Fix all ready ({len(ready)} {'place' if len(ready) == 1 else 'places'})",
         key=f"fixready|{run_id}",
         type="primary",
         disabled=not ready,
@@ -1699,7 +1691,7 @@ def _download(state: dict) -> None:
     if packed:
         problems = packed["stats"].get("problems") or []
         if problems:
-            st.warning(f"{len(problems)} places could not be changed.")
+            st.warning(f"{len(problems)} {'place' if len(problems) == 1 else 'places'} could not be changed.")
             for problem in problems:
                 st.caption(safe_text(problem))
         current = _decisions_digest(approvals, rows, hand_rows)
