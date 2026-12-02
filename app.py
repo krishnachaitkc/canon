@@ -1314,10 +1314,22 @@ HOW_TO_DECIDE = {
         "If time passes between them (a new place, a new day), it is not a mistake: leave it."
     ),
     "place": (
-        "If it is one building, pick one name and edit the heading. "
-        "If the characters really move somewhere else, it is not a mistake."
+        "If it is one building, use the same name in both headings. "
+        "If the characters really go into another building, choose 'Not a problem'."
     ),
 }
+# A place card that carries a fix: the person presses Fix instead of editing by hand.
+PLACE_WITH_FIX = (
+    "If it is one building, press Fix to use one name. "
+    "If the characters really go into another building, it is not a mistake: leave it."
+)
+
+
+def how_to_decide(card) -> str:
+    """The 'How to decide' advice for a time or place card, matching what the card offers."""
+    if card.kind == "place" and card.fixable:
+        return PLACE_WITH_FIX
+    return HOW_TO_DECIDE.get(card.kind, "")
 
 
 def cut_lines(card, facts: dict) -> list[str]:
@@ -1353,7 +1365,7 @@ def _cut_section(card, state: dict) -> None:
     if not lines:
         return
     st.markdown("  \n".join(lines))
-    st.info(f"**How to decide:** {HOW_TO_DECIDE[card.kind]}")
+    st.info(f"**How to decide:** {how_to_decide(card)}")
 
 
 @st.dialog("Details", width="large")

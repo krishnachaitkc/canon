@@ -742,3 +742,22 @@ def test_the_reason_never_overstates_the_choice():
     assert _choice_why("X", {}, "times", "ai", "name") == (
         "The AI checked that these are one name. Canon suggests 'X'. You can pick another in Details."
     )
+
+
+def test_how_to_decide_matches_what_the_place_card_offers():
+    from canon.issues import _card_key, _place_card
+
+    edit = Edit(at="E04.S01.heading", old="chapel", new="cathedral")
+    with_fix = _place_card("place:x", [_place_finding("F1", "E03 S03 -> E04 S01", "cathedral -> chapel", HINT, edit)])
+    by_hand = _place_card("place:y", [_place_finding("F2", "E28 S01 -> E29 S01", "manor -> castle")])
+
+    assert canon_app.how_to_decide(with_fix) == (
+        "If it is one building, press Fix to use one name. "
+        "If the characters really go into another building, it is not a mistake: leave it."
+    )
+    assert canon_app.how_to_decide(by_hand) == (
+        "If it is one building, use the same name in both headings. "
+        "If the characters really go into another building, choose 'Not a problem'."
+    )
+    # "Not a problem" must be a real choice on a by-hand card.
+    assert "Not a problem" in canon_app.HAND_OPTIONS
