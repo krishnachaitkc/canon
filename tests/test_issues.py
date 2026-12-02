@@ -190,7 +190,10 @@ def test_the_place_and_format_cards_say_what_to_do(recorded):
         "In one continuous moment the building is a cottage before the cut and a cabin "
         "after it. The video would draw two different buildings."
     )
-    assert place.why == "Canon can't tell which name is right. Pick one and edit the heading."
+    assert place.why == (
+        "E01 S01's description calls it a cottage, but E01 S02's heading calls it a cabin. "
+        "Too few scenes to tell which is right: pick one name and edit that line or heading."
+    )
     assert fmt.problem == (
         "E04 writes SCENE HEADING in capitals; the other 3 episodes write 'Scene heading'."
     )

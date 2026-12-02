@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from .joins import PLACE_HINT
+from .joins import PLACE_HINT, PLACE_WHY
 
 KIND_LABELS = {
     "name": "NAME",
@@ -497,6 +497,11 @@ def _place_card(key: str, findings: list) -> Card:
         suggestion = getattr(f, "suggestion", "") or ""
         if PLACE_HINT in suggestion:
             hint = suggestion[suggestion.find(PLACE_HINT):]
+            break
+        if PLACE_WHY in suggestion:
+            # "Why by hand: the show uses both names..." -> "The show uses both names..."
+            reason = suggestion[suggestion.find(PLACE_WHY) + len(PLACE_WHY):].strip()
+            hint = reason[:1].upper() + reason[1:]
             break
     edit = next((f.edit for f in findings if is_fixable(f)), None)
     if edit is not None:

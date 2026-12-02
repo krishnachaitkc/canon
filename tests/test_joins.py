@@ -181,3 +181,35 @@ def test_no_fix_when_the_word_is_twice_in_the_heading():
 
     assert hint.startswith("Canon suggests cathedral")
     assert edit is None
+
+
+# ---- the reason a place card stays by hand ----
+
+def test_both_names_in_use_is_the_writers_call():
+    text, edit = place_fix(_join("DUCHESS'S BEDCHAMBER", "CASTLE DUNGEON STAIRWELL"), "manor", "castle",
+                           Counter(manor=16, castle=6), before_from="earlier")
+    assert edit is None
+    assert text == (
+        "Why by hand: the show uses both names (manor in 16 headings, castle in 6 headings), "
+        "so Canon can't pick one. The writer decides which it is."
+    )
+
+
+def test_a_name_only_in_a_description_needs_a_person_to_read_the_scene():
+    text, edit = place_fix(_join("WOODEN OUTPOST / SNOWY PATH", "CATHEDRAL STEPS"), "chapel", "cathedral",
+                           Counter(cathedral=20, chapel=2), before_from="description")
+    assert edit is None
+    assert text == (
+        "Why by hand: headings call it a cathedral (20 times), but E03 S03's description calls it "
+        "a chapel. One word can't fix that, so read the scene. If it is a different building, leave it."
+    )
+
+
+def test_too_few_scenes_to_tell():
+    text, edit = place_fix(_join("ST. ALBAN'S CATHEDRAL", "ST. ALBAN'S CHAPEL"), "cathedral", "chapel",
+                           Counter(cathedral=1, chapel=1))
+    assert edit is None
+    assert text == (
+        "Why by hand: too few scenes name this place to pick one (cathedral in 1 heading, chapel in "
+        "1 heading). Pick one and edit the heading."
+    )

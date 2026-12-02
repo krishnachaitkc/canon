@@ -55,6 +55,7 @@ TYPE_WORD = re.compile(r"\b(" + "|".join(sorted(TYPE_FAMILY)) + r")\b", re.IGNOR
 MAJORITY = 3
 MIN_USUAL = 5
 PLACE_HINT = "Canon suggests"
+PLACE_WHY = "Why by hand:"
 
 # A whole estate, not one room: sharing it does not mean the cut stays in one place.
 CONTAINERS = {"castle", "manor", "palace", "estate", "house"}
@@ -143,19 +144,36 @@ def _times(n: int) -> str:
     return "1 time" if n == 1 else f"{n} times"
 
 
-def place_fix(join: Join, before: str, after: str, heads: Counter) -> tuple[str, Edit | None]:
-    """('Canon suggests ...', the heading edit) when one name clearly wins across the show's
-    scene headings, else ("", None).
+def _a(word: str) -> str:
+    return f"{'an' if word[:1] in 'aeiou' else 'a'} {word}"
 
-    Only when the odd name is written in a heading (so there is a heading to edit): a name
-    taken from a scene's descriptions, like a church spire seen from a street, is never
-    "corrected". The edit swaps that one word in the heading, and only when the word appears
-    there exactly once, so the patch cannot change the wrong word.
+
+def _headings(n: int) -> str:
+    return "no headings" if n == 0 else ("1 heading" if n == 1 else f"{n} headings")
+
+
+def _clear_winner(one: str, other: str, heads: Counter) -> bool:
+    return heads[one] >= MIN_USUAL and heads[one] >= MAJORITY * heads[other]
+
+
+def place_fix(
+    join: Join, before: str, after: str, heads: Counter, before_from: str = "heading"
+) -> tuple[str, Edit | None]:
+    """What a place card says and, when it is safe, the heading edit.
+
+    ('Canon suggests ...', edit) when one name clearly wins across the show's scene headings
+    and the odd name is in a heading: the edit swaps that one word, and only when the word
+    appears there exactly once, so the patch cannot change the wrong word.
+
+    Otherwise ('Why by hand: ...', None): a short reason a person can check. A name taken from
+    a scene's description (a church spire seen from a street) is never "corrected": changing
+    one word there would not fix the picture, and it may be a different building.
+    `before_from` says where the name before the cut came from: heading, description, earlier.
     """
     for odd, usual, scene in ((after, before, join.next), (before, after, join.prev)):
         if heading_type(scene) != odd:
             continue
-        if heads[usual] >= MIN_USUAL and heads[usual] >= MAJORITY * heads[odd]:
+        if _clear_winner(usual, odd, heads):
             hint = (
                 f"{PLACE_HINT} {usual}: the show's scene headings say {usual} {_times(heads[usual])} "
                 f"and {odd} {_times(heads[odd])}. If it is one building, change {_label(scene)}'s "
@@ -165,11 +183,38 @@ def place_fix(join: Join, before: str, after: str, heads: Counter) -> tuple[str,
             if len(word_spans(scene.heading, odd)) == 1:
                 edit = Edit(at=f"E{scene.ep:02d}.S{scene.num:02d}.heading", old=odd, new=usual)
             return hint, edit
-    return "", None
+
+    # No safe one-word fix. Say why, in plain words.
+    if _clear_winner(after, before, heads) and before_from != "heading":
+        where = f"{_label(join.prev)}'s description" if before_from == "description" else "an earlier scene"
+        return (
+            f"{PLACE_WHY} headings call it {_a(after)} ({_times(heads[after])}), but {where} calls it "
+            f"{_a(before)}. One word can't fix that, so read the scene. If it is a different "
+            "building, leave it."
+        ), None
+    usual, odd = (before, after) if heads[before] >= heads[after] else (after, before)
+    counts = f"{usual} in {_headings(heads[usual])}, {odd} in {_headings(heads[odd])}"
+    if heads[usual] >= MIN_USUAL:
+        return (
+            f"{PLACE_WHY} the show uses both names ({counts}), so Canon can't pick one. "
+            "The writer decides which it is."
+        ), None
+    if before_from == "description":
+        return (
+            f"{PLACE_WHY} {_label(join.prev)}'s description calls it {_a(before)}, but "
+            f"{_label(join.next)}'s heading calls it {_a(after)}. Too few scenes to tell which is "
+            "right: pick one name and edit that line or heading."
+        ), None
+    return (
+        f"{PLACE_WHY} too few scenes name this place to pick one ({counts}). "
+        "Pick one and edit the heading."
+    ), None
 
 
 def place_hint(join: Join, before: str, after: str, heads: Counter) -> str:
-    return place_fix(join, before, after, heads)[0]
+    """The 'Canon suggests ...' sentence, or "" when there is no clear majority name."""
+    text = place_fix(join, before, after, heads)[0]
+    return text if text.startswith(PLACE_HINT) else ""
 
 
 def find_joins(show: Show) -> list[Finding]:
@@ -183,6 +228,8 @@ def find_joins(show: Show) -> list[Finding]:
     effective: dict[tuple[int, int], str | None] = {}
     # Effective building type: heading, else the last one its descriptions name, else inherited.
     building: dict[tuple[int, int], str | None] = {}
+    # Where that type came from: "heading", "description" or "earlier" (inherited).
+    building_from: dict[tuple[int, int], str] = {}
     continuous_into: dict[tuple[int, int], Join] = {}
     for join in joins:
         if join.continuous:
@@ -201,6 +248,7 @@ def find_joins(show: Show) -> list[Finding]:
                     described = word.lower()
         inherited_type = building.get((join.prev.ep, join.prev.num)) if join else None
         building[key] = heading_type(scene) or described or inherited_type
+        building_from[key] = "heading" if heading_type(scene) else ("description" if described else "earlier")
 
     findings: list[Finding] = []
     flips = []
@@ -275,7 +323,9 @@ def find_joins(show: Show) -> list[Finding]:
             continue
         if TYPE_FAMILY[before] != TYPE_FAMILY[after]:
             continue
-        hint, edit = place_fix(join, before, after, heads)
+        hint, edit = place_fix(
+            join, before, after, heads, building_from.get((join.prev.ep, join.prev.num), "heading")
+        )
         findings.append(
             Finding(
                 detector="joins",
