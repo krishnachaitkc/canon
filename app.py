@@ -70,7 +70,6 @@ MODEL_ALIASES = {
 HAND_OPTIONS = ["I'll fix it by hand", "Not a problem"]
 HAND_VALUES = {"I'll fix it by hand": "by_hand", "Not a problem": "not_a_problem"}
 KIND_BY_LABEL = {label: kind for kind, label in KIND_TITLES.items()}
-PRIVACY_LINE = "Files go only to the AI you choose. Code only sends nothing."
 HOME_LINE = (
     "Canon finds script mistakes that AI voice and video would turn into errors viewers "
     "hear and see. Run it before you generate."
@@ -1218,7 +1217,6 @@ def _sidebar() -> None:
                 st.session_state["canon_run"] = None
                 st.session_state["canon_error"] = None
                 _go("Home")
-        st.caption(PRIVACY_LINE)
 
 
 def _empty_state(page: str) -> None:
