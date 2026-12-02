@@ -185,12 +185,35 @@ def _counted(spellings: Iterable[str], counts: dict[str, int], unit: str = "") -
     return ", ".join(parts)
 
 
-def _picked_why(chosen: str, counts: dict[str, int], word_for_total: str) -> str:
+def _choice_why(chosen: str, counts: dict[str, int], unit: str, source: str, what: str) -> str:
+    """Why this spelling or label is suggested, without overstating the evidence.
+
+    What was checked comes first (the AI, or only Canon's code), then the choice: a clear
+    favourite, a close call the person should settle, or an AI pick that is not the most used.
+    """
+    if source == "ai":
+        checked = f"The AI checked that these are one {what}."
+    else:
+        checked = f"Canon's code thinks these are one {what}; no AI checked it."
+    if not counts:
+        return f"{checked} Canon suggests '{chosen}'. You can pick another in Details."
     total = sum(counts.values())
     picked = counts.get(chosen, 0)
+    rivals = sorted(((n, s) for s, n in counts.items() if s != chosen), reverse=True)
+    if rivals and picked < rivals[0][0]:
+        return (
+            f"{checked} The AI picked '{chosen}' ({picked} of {total} {unit}), not the most used "
+            "one. You can pick another in Details."
+        )
+    if rivals and 5 * rivals[0][0] >= 4 * picked:  # the runner-up has 80% or more: a close call
+        runner_n, runner = rivals[0]
+        return (
+            f"{checked} '{chosen}' ({picked}) and '{runner}' ({runner_n}) are used almost "
+            "equally, so pick the right one in Details."
+        )
     return (
-        f"The AI picked '{chosen}' (used {picked} of {total} {word_for_total}). "
-        "You can choose another in Details."
+        f"{checked} '{chosen}' is used most ({picked} of {total} {unit}), so Canon suggests it. "
+        "You can pick another in Details."
     )
 
 
@@ -232,26 +255,21 @@ def _name_card(key: str, findings: list, groups: dict, candidates: dict) -> Card
             if candidate is not None
             else {}
         )
+        hears = {"heard": "Viewers would hear", "seen": "Viewers would see"}.get(where, "The scripts show")
+        every = "both" if len(spellings) == 2 else f"all {word(len(spellings))}"
+        source = getattr(group, "source", "ai")
         if counts:
             problem = (
-                f"One name is written {len(spellings)} ways: "
-                f"{_counted(spellings, counts)}. Viewers would hear all of them."
+                f"One name is spelled {len(spellings)} ways: "
+                f"{_counted(spellings, counts)}. {hears} {every}."
             )
-            most = max(counts.values())
-            if counts.get(canonical, 0) < most:
-                why = _picked_why(canonical, counts, "times")
-            else:
-                total = sum(counts.get(s, 0) for s in spellings)
-                why = (
-                    f"'{canonical}' is the spelling the script uses most "
-                    f"({counts.get(canonical, 0)} of {total})."
-                )
+            why = _choice_why(canonical, counts, "times", source, "name")
         else:
             problem = (
-                f"One name is written {len(spellings)} ways: {', '.join(spellings)}. "
-                "Viewers would hear all of them."
+                f"One name is spelled {len(spellings)} ways: {', '.join(spellings)}. "
+                f"{hears} {every}."
             )
-            why = f"'{canonical}' is the spelling used most often."
+            why = _choice_why(canonical, {}, "times", source, "name")
     else:
         spellings = [part.strip() for part in first.found.split(" / ") if part.strip()]
         title = f"{_join_and(spellings)}?"
@@ -299,19 +317,17 @@ def _voice_card(key: str, findings: list, groups: dict, stats: dict) -> Card:
     if group is not None and group.intentional:
         labels = ", ".join(group.labels)
         title = f"{labels} → one voice"
-        sentence = (
-            "One person under several labels on purpose. Use one voice for all of them. "
-            "The labels can stay."
-        )
+        sentence = "One person under several labels. Use one voice for all of them; the labels can stay."
         options, default = tuple(group.labels), group.canonical
         reason = safe_text(group.reason)
         problem = (
-            "These labels are the same person, written differently on purpose: for example, "
-            "a hooded stranger who is later revealed by name."
+            f"{_join_and(list(group.labels))} are the same person, so they should share one voice. "
+            f"With {word(len(group.labels))} labels, they would sound like {word(len(group.labels))} people."
         )
         why = (
-            "Don't rename: that would give away the surprise. Just use the same voice for "
-            "all of them."
+            "Give them one voice. The AI thinks the different label may be on purpose (for "
+            "example, to keep who it is a mystery), so Canon does not rename it. If it is not "
+            "on purpose, rename it yourself."
         )
     elif group is not None:
         wrong = [label for label in group.labels if label != group.canonical]
@@ -329,21 +345,16 @@ def _voice_card(key: str, findings: list, groups: dict, stats: dict) -> Card:
         labels = list(group.labels)
         counts = {label: stats[label].lines for label in labels if label in stats}
         if counts:
-            parts = [f"{label} ({counts.get(label, 0)} lines)" for label in labels]
+            parts = [
+                f"{label} ({counts.get(label, 0)} {'line' if counts.get(label, 0) == 1 else 'lines'})"
+                for label in labels
+            ]
             problem = (
                 f"One character speaks under {len(labels)} labels: {_join_and(parts)}. "
                 f"Each label gets its own voice, so one person would sound like "
                 f"{word(len(labels))} people."
             )
-            total = sum(counts.values())
-            most = max(counts.values())
-            if counts.get(group.canonical, 0) < most:
-                why = _picked_why(group.canonical, counts, "lines")
-            else:
-                why = (
-                    f"'{group.canonical}' is the label used most "
-                    f"({counts.get(group.canonical, 0)} of {total} lines)."
-                )
+            why = _choice_why(group.canonical, counts, "lines", getattr(group, "source", "ai"), "person")
         else:
             problem = (
                 f"One character speaks under {len(labels)} labels: {_join_and(labels)}. "

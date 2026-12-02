@@ -145,10 +145,13 @@ def test_the_name_card_counts_each_spelling(recorded):
     ravens = card(build_cards(recorded), "name:N003.1")
 
     assert ravens.problem == (
-        "One name is written 3 ways: Ravenscar (5), Ravenscourt (1), Ravensgar (1). "
-        "Viewers would hear all of them."
+        "One name is spelled 3 ways: Ravenscar (5), Ravenscourt (1), Ravensgar (1). "
+        "Viewers would hear all three."
     )
-    assert ravens.why == "'Ravenscar' is the spelling the script uses most (5 of 7)."
+    assert ravens.why == (
+        "The AI checked that these are one name. 'Ravenscar' is used most (5 of 7 times), "
+        "so Canon suggests it. You can pick another in Details."
+    )
 
 
 def test_the_voice_card_counts_each_label(recorded):
@@ -160,13 +163,18 @@ def test_the_voice_card_counts_each_label(recorded):
         "One character speaks under 2 labels: EDMUND (6 lines) and LORD EDMUND (3 lines). "
         "Each label gets its own voice, so one person would sound like two people."
     )
-    assert lord.why == "'EDMUND' is the label used most (6 of 9 lines)."
+    assert lord.why == (
+        "The AI checked that these are one person. 'EDMUND' is used most (6 of 9 lines), "
+        "so Canon suggests it. You can pick another in Details."
+    )
     assert disguise.problem == (
-        "These labels are the same person, written differently on purpose: for example, "
-        "a hooded stranger who is later revealed by name."
+        "HOODED FIGURE and MARGARET are the same person, so they should share one voice. "
+        "With two labels, they would sound like two people."
     )
     assert disguise.why == (
-        "Don't rename: that would give away the surprise. Just use the same voice for all of them."
+        "Give them one voice. The AI thinks the different label may be on purpose (for example, "
+        "to keep who it is a mystery), so Canon does not rename it. If it is not on purpose, "
+        "rename it yourself."
     )
 
 
@@ -347,10 +355,11 @@ def test_the_name_card_says_when_the_ai_picked_a_less_used_spelling():
     name = build_cards(result)[0]
 
     assert name.problem == (
-        "One name is written 2 ways: Alpha (1), Alfa (5). Viewers would hear all of them."
+        "One name is spelled 2 ways: Alpha (1), Alfa (5). Viewers would hear both."
     )
     assert name.why == (
-        "The AI picked 'Alpha' (used 1 of 6 times). You can choose another in Details."
+        "The AI checked that these are one name. The AI picked 'Alpha' (1 of 6 times), not "
+        "the most used one. You can pick another in Details."
     )
 
 
@@ -706,4 +715,30 @@ def test_a_place_card_without_a_fix_stays_by_hand():
     assert place.why == (
         "Read the two scenes. If it is one building, use the same name in both headings. "
         "If the characters really go somewhere else, choose 'Not a problem'."
+    )
+
+
+def test_the_reason_never_overstates_the_choice():
+    from canon.issues import _choice_why
+
+    close = _choice_why("Ashburton", {"Ashburton": 10, "Ashburn": 9}, "times", "ai", "name")
+    clear = _choice_why("Clarissa", {"Clarissa": 74, "Clarisse": 1}, "times", "ai", "name")
+    # 19 against 13 is a clear lead, not "almost equal".
+    lead = _choice_why("Ashbury", {"Ashbury": 19, "Ashbourne": 13, "Ashburn": 9}, "times", "ai", "name")
+    assert "almost equally" not in lead and "'Ashbury' is used most (19 of 41 times)" in lead
+    code = _choice_why("Thorne", {"Thorne": 4, "Thorn": 1}, "times", "code", "name")
+
+    # A near tie is never given as a reason: the person picks.
+    assert close == (
+        "The AI checked that these are one name. 'Ashburton' (10) and 'Ashburn' (9) are used "
+        "almost equally, so pick the right one in Details."
+    )
+    assert clear == (
+        "The AI checked that these are one name. 'Clarissa' is used most (74 of 75 times), so "
+        "Canon suggests it. You can pick another in Details."
+    )
+    # Without the AI, the card must not claim the AI checked anything.
+    assert code.startswith("Canon's code thinks these are one name; no AI checked it.")
+    assert _choice_why("X", {}, "times", "ai", "name") == (
+        "The AI checked that these are one name. Canon suggests 'X'. You can pick another in Details."
     )
