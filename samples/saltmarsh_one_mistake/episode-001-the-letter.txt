@@ -1,0 +1,75 @@
+EPISODE NUMBER: Episode 1
+EPISODE LOGLINE: A young clerk arrives at a harbour inn with a letter for its owner, and learns the owner vanished a week ago.
+CONTINUITY NOTES: First episode. Establishes Clara Voss, the Saltmarsh Inn, and the missing owner, Thomas Reed.
+
+--- SCRIPT START ---
+
+SCENE 01
+Scene heading: EXT. GREYHAVEN HARBOUR – DAY
+Scene start: 00:00.00
+Scene end: 00:30.00
+
+Actions and dialogue:
+
+**CAMERA:**
+Start: (00:00.00) | End: (00:05.00)
+Wide shot of a grey harbour, fishing boats rocking at their moorings, gulls circling overhead.
+
+**SOUND FX:**
+Start: (00:00.00) | End: (00:05.00)
+Waves slapping against the stone pier and gulls crying.
+
+**ACTION:**
+Start: (00:05.00) | End: (00:10.00)
+Clara Voss steps off a small ferry, holding a sealed letter close to her coat.
+
+**CLARA (Curious):**
+Start: (00:10.20) | End: (00:13.00)
+"Excuse me. Where can I find the Saltmarsh Inn?"
+
+**NELL (Friendly):**
+Start: (00:13.40) | End: (00:17.00)
+"Top of the hill, love. Blue door. You cannot miss it."
+
+**CLARA (Grateful):**
+Start: (00:17.40) | End: (00:20.00)
+"Thank you. I have a letter for Mr Thomas Reed."
+
+**NELL (Uneasy):**
+Start: (00:20.40) | End: (00:24.00)
+"Then you had best ask inside. Nobody has seen Thomas Reed for a week."
+
+**CAMERA:**
+Start: (00:24.00) | End: (00:30.00)
+Medium shot of Clara looking up the hill toward a blue door, the letter tight in her hand.
+
+SCENE 02
+Scene heading: INT. SALTMARSH INN – PARLOUR – NIGHT
+Scene start: 00:30.00
+Scene end: 01:00.00
+
+Actions and dialogue:
+
+**CAMERA:**
+Start: (00:30.00) | End: (00:35.00)
+Wide shot of a warm parlour lit by a fire, empty tables, rain on the window.
+
+**ACTION:**
+Start: (00:35.00) | End: (00:40.00)
+Nell wipes the bar while Clara sits by the fire, turning the letter over in her hands.
+
+**NELL (Quiet):**
+Start: (00:40.20) | End: (00:44.00)
+"Thomas left the Saltmarch Inn in my care. He said he would be back by Sunday."
+
+**CLARA (Worried):**
+Start: (00:44.40) | End: (00:48.00)
+"This letter says he is in danger. I was told to give it to him and no one else."
+
+**NELL (Firm):**
+Start: (00:48.40) | End: (00:52.00)
+"Then we keep it safe until he comes home. Get some sleep."
+
+**CAMERA:**
+Start: (00:52.00) | End: (01:00.00)
+Close-up of the letter on the table, the wax seal stamped with a small anchor.

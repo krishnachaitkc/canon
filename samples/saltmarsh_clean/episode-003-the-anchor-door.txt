@@ -1,0 +1,63 @@
+EPISODE NUMBER: Episode 3
+EPISODE LOGLINE: Behind the anchor door, Clara finds Thomas Reed's hidden room and the reason he ran.
+CONTINUITY NOTES: Picks up directly from Episode 2: Clara and Nell are still in the cellar, standing at the anchor door.
+
+--- SCRIPT START ---
+
+SCENE 01
+Scene heading: INT. SALTMARSH INN – CELLAR – CONTINUOUS
+Scene start: 00:00.00
+Scene end: 00:30.00
+
+Actions and dialogue:
+
+**CAMERA:**
+Start: (00:00.00) | End: (00:05.00)
+Medium shot of Clara pressing her hand against the anchor door in the lantern light.
+
+**ACTION:**
+Start: (00:05.00) | End: (00:10.00)
+Clara breaks the seal of the letter. A small brass key falls into her palm.
+
+**CLARA (Amazed):**
+Start: (00:10.20) | End: (00:13.00)
+"He sent the key with the letter."
+
+**NELL (Nervous):**
+Start: (00:13.40) | End: (00:16.00)
+"Then he wanted you to open it. Go on."
+
+**CAMERA:**
+Start: (00:16.00) | End: (00:30.00)
+Close-up as the brass key turns in the lock and the anchor door swings open.
+
+SCENE 02
+Scene heading: INT. SALTMARSH INN – HIDDEN ROOM – CONTINUOUS
+Scene start: 00:30.00
+Scene end: 01:00.00
+
+Actions and dialogue:
+
+**CAMERA:**
+Start: (00:30.00) | End: (00:35.00)
+Wide shot of a narrow hidden room, its walls covered in maps of the harbour.
+
+**ACTION:**
+Start: (00:35.00) | End: (00:40.00)
+Thomas Reed sits at a small desk, thin and tired, a candle burning low beside him.
+
+**THOMAS (Relieved):**
+Start: (00:40.20) | End: (00:44.00)
+"You came. I hoped the letter would reach you, Clara."
+
+**CLARA (Stunned):**
+Start: (00:44.40) | End: (00:47.00)
+"Mr Reed? You have been here the whole time?"
+
+**THOMAS (Grave):**
+Start: (00:47.40) | End: (00:52.00)
+"Someone in Greyhaven wants me dead. Down here, they cannot find me."
+
+**CAMERA:**
+Start: (00:52.00) | End: (01:00.00)
+Close-up of Nell in the doorway, her hand over her mouth, as the candle flickers.

@@ -44,6 +44,7 @@ from canon.issues import (
     metrics,
     progress_text,
     ready_places,
+    will_fix_count,
     safe_text,
     status,
 )
@@ -134,37 +135,31 @@ WHAT_IT_FINDS = [
         "Kind": "Name",
         "What goes wrong": "One name, two spellings",
         "Example": "Thorn → Thorne",
-        "The fix": "Canon suggests, you decide",
     },
     {
         "Kind": "Voice label",
         "What goes wrong": "One person, two speaker labels",
         "Example": "LORD EDMUND → EDMUND",
-        "The fix": "Canon suggests, you decide",
     },
     {
         "Kind": "Time of day",
         "What goes wrong": "Night turns to day in the same moment",
         "Example": "NIGHT → DAY",
-        "The fix": "Canon suggests, you decide",
     },
     {
         "Kind": "Place",
         "What goes wrong": "One building gets two names in the same moment",
         "Example": "cathedral or chapel?",
-        "The fix": "Canon suggests when the show agrees; otherwise you decide",
     },
     {
         "Kind": "Spoken typo",
         "What goes wrong": "A misspelled word is read aloud",
         "Example": "recieve → receive",
-        "The fix": "Canon suggests, you decide",
     },
     {
         "Kind": "Format",
         "What goes wrong": "One episode writes its labels differently",
         "Example": "SCENE HEADING → Scene heading",
-        "The fix": "Canon suggests, you decide",
     },
 ]
 WHY_IT_MATTERS = [
@@ -476,6 +471,42 @@ def zip_fixed(
     return buffer.getvalue()
 
 
+def _decisions_now(state: dict) -> tuple[dict, list, list]:
+    """(approvals, change rows, by-hand rows) for the decisions made so far in this run."""
+    result = state["result"]
+    run_id = state["run_id"]
+    cards = build_cards(result)
+    fix = _fix_map(run_id)
+    choices = _choices(run_id, result)
+    rows = change_rows(cards, fix, choices)
+    hand_rows = by_hand_rows(cards, _hand_map(run_id))
+    defaults = {
+        group.id: group.canonical
+        for group in list(result.get("name_groups") or []) + list(result.get("speaker_groups") or [])
+    }
+    checked = {finding.id: bool(fix.get(finding.id)) for finding in result["findings"]}
+    approvals = build_approvals(
+        [finding.model_dump() for finding in result["findings"]], checked, choices, defaults
+    )
+    return approvals, rows, hand_rows
+
+
+def _pack_fixed(state: dict) -> dict:
+    """Write the fixed scripts for the current decisions and keep the zip for download."""
+    run_dir = Path(state["run_dir"])
+    approvals, rows, hand_rows = _decisions_now(state)
+    approvals_path = run_dir / "approvals.json"
+    approvals_path.write_text(approvals_json(approvals), encoding="utf-8")
+    stats = patch(str(run_dir), str(approvals_path))
+    packed = {
+        "zip": zip_fixed(run_dir, rows, hand_rows),
+        "stats": stats,
+        "digest": _decisions_digest(approvals, rows, hand_rows),
+    }
+    st.session_state[f"fixed|{state['run_id']}"] = packed
+    return packed
+
+
 def _decisions_digest(approvals: dict, changes: Sequence[dict], by_hand: Sequence[dict]) -> str:
     payload = json.dumps(
         {"approvals": approvals, "changes": list(changes), "by_hand": list(by_hand)},
@@ -596,6 +627,8 @@ def _choices(run_id: str, result: dict) -> dict[str, str]:
 
 
 def _clear_decisions(run_id: str) -> None:
+    st.session_state.pop(f"finished|{run_id}", None)
+    st.session_state.pop(f"fixed|{run_id}", None)
     for key in [str(key) for key in list(st.session_state)]:
         if f"|{run_id}|" in key and key.split("|", 1)[0] in (
             "fix",
@@ -1242,7 +1275,6 @@ def _home() -> None:
 
     st.divider()
     st.caption("It does not check grammar, plot facts, costumes or props.")
-    st.caption("AI can be wrong, so you decide every fix.")
 
 
 def _lane_header(lane: str, cards: list, run_id: str) -> None:
@@ -1293,8 +1325,6 @@ def _draw_card(card, run_id: str, fix: dict, hand: dict) -> None:
             if buttons[0].button(label, key=f"fixall|{run_id}|{card.id}"):
                 _set_fixes(run_id, card.fixable, not all_on)
                 st.rerun()
-        if buttons[1].button("Details", key=f"details|{run_id}|{card.id}"):
-            _details(card)
 
 
 def _why_label(card) -> str:
@@ -1551,14 +1581,22 @@ def _review(state: dict) -> None:
         st.info("**What the AI changed:** " + " · ".join(changed) + ".")
 
     total = len(cards)
-    decided = decided_count(cards, fix, hand)
+    finished = bool(st.session_state.get(f"finished|{run_id}"))
+    decided = total if finished else decided_count(cards, fix, hand)
     st.progress(decided / total if total else 0.0, text=f"Decided {decided} of {total} issues")
-    st.caption(progress_text(cards, fix, hand))
+    if finished:
+        places = will_fix_count(cards, fix)
+        st.caption(
+            f"Ready to fix: all fixed · the other cards are left as they are · "
+            f"{places} {'place' if places == 1 else 'places'} will be fixed"
+        )
+    else:
+        st.caption(progress_text(cards, fix, hand))
 
     ready = ready_places(cards)
     ready_issues = sum(1 for card in cards if card.lane == "ready")
     check_issues = sum(1 for card in cards if card.lane == "check")
-    actions = st.columns([2, 1, 3])
+    actions = st.columns([2, 2, 1])
     if actions[0].button(
         f"✓ Fix all ready ({len(ready)} {'place' if len(ready) == 1 else 'places'})",
         key=f"fixready|{run_id}",
@@ -1566,6 +1604,11 @@ def _review(state: dict) -> None:
         disabled=not ready,
     ):
         _set_fixes(run_id, ready, True)
+        st.session_state[f"finished|{run_id}"] = True
+        try:
+            _pack_fixed(state)
+        except Exception as exc:
+            st.session_state[f"pack_error|{run_id}"] = safe_text(f"{type(exc).__name__}: {exc}")
         st.session_state[f"ready_note|{run_id}"] = (
             f"All {ready_issues} ready {'issue' if ready_issues == 1 else 'issues'} are set "
             f"to be fixed ({len(ready)} {'place' if len(ready) == 1 else 'places'}). "
@@ -1577,7 +1620,29 @@ def _review(state: dict) -> None:
         st.success(note)
     if not ready:
         actions[0].caption("Nothing here was checked by AI. Look at Check first, or check again with Gemini (free).")
-    if actions[1].button("Clear all", key=f"clearall|{run_id}"):
+    if finished:
+        packed = st.session_state.get(f"fixed|{run_id}")
+        if packed is not None:
+            approvals, rows, hand_rows = _decisions_now(state)
+            if packed["digest"] != _decisions_digest(approvals, rows, hand_rows):
+                try:
+                    packed = _pack_fixed(state)  # a card was changed since: rebuild the copy
+                except Exception as exc:
+                    packed = None
+                    st.session_state[f"pack_error|{run_id}"] = safe_text(f"{type(exc).__name__}: {exc}")
+        if packed is not None:
+            actions[1].download_button(
+                "⬇ Download fixed scripts",
+                packed["zip"],
+                file_name="fixed_scripts.zip",
+                mime="application/zip",
+                key=f"dl_review|{run_id}",
+                type="primary",
+            )
+        error = st.session_state.pop(f"pack_error|{run_id}", None)
+        if error:
+            st.error(f"The fixed scripts could not be made: {error}")
+    if actions[2].button("Clear all", key=f"clearall|{run_id}"):
         _clear_decisions(run_id)
         st.rerun()
 

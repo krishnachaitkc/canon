@@ -1,0 +1,63 @@
+EPISODE NUMBER: Episode 2
+EPISODE LOGLINE: The next morning, Clara and Nell search the inn and find a locked door in the cellar.
+CONTINUITY NOTES: The next morning after Episode 1. Clara and Nell search the Saltmarsh Inn for any sign of Thomas Reed.
+
+--- SCRIPT START ---
+
+SCENE 01
+Scene heading: INT. SALTMARSH INN – PARLOUR – DAY
+Scene start: 00:00.00
+Scene end: 00:30.00
+
+Actions and dialogue:
+
+**CAMERA:**
+Start: (00:00.00) | End: (00:05.00)
+Wide shot of the parlour in pale morning light, chairs still stacked on the tables.
+
+**ACTION:**
+Start: (00:05.00) | End: (00:10.00)
+Clara comes down the stairs. Nell is already holding a ring of old keys.
+
+**NELL (Determined):**
+Start: (00:10.20) | End: (00:14.00)
+"If Thomas left anything behind, it will be in the cellar. He kept it locked."
+
+**CLARA (Eager):**
+Start: (00:14.40) | End: (00:17.00)
+"Then let us open it."
+
+**CAMERA:**
+Start: (00:17.00) | End: (00:30.00)
+Medium shot as Nell unlocks a low wooden door behind the bar and the two women step down into the dark.
+
+SCENE 02
+Scene heading: INT. SALTMARSH INN – CELLAR – CONTINUOUS
+Scene start: 00:30.00
+Scene end: 01:00.00
+
+Actions and dialogue:
+
+**CAMERA:**
+Start: (00:30.00) | End: (00:35.00)
+Wide shot of a stone cellar lined with barrels, a single lantern swinging from a hook.
+
+**SOUND FX:**
+Start: (00:30.00) | End: (00:35.00)
+Water dripping somewhere in the dark.
+
+**ACTION:**
+Start: (00:35.00) | End: (00:40.00)
+Clara lifts the lantern and finds a second door at the far end, painted with the same small anchor as the seal.
+
+**CLARA (Breathless):**
+Start: (00:40.20) | End: (00:43.00)
+"Nell, look. The anchor from the letter."
+
+**NELL (Shaken):**
+Start: (00:43.40) | End: (00:47.00)
+"I have worked here ten years. I have never seen that door."
+
+**CAMERA:**
+Start: (00:47.00) | End: (01:00.00)
+Close-up of the anchor on the door, the lantern light trembling across it.
