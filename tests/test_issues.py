@@ -609,23 +609,50 @@ def test_the_header_capitals_fix_changes_only_the_label(tmp_path):
     assert (finding.edit.old, finding.edit.new) == ("SCENE HEADING", "Scene heading")
 
 
-def test_a_place_card_passes_on_the_shows_majority_name():
-    from canon.issues import _place_card
-
-    hint = (
-        "Canon suggests cathedral: the show's scene headings say cathedral 20 times and chapel 2 times. "
-        "If it is one building, change E04 S01's heading to cathedral."
+def _place_finding(fid, where, found, hint="", edit=None):
+    return Finding(
+        id=fid, detector="joins", severity="visible", source="check", ep=4, scene=1,
+        start="00:00.00", where=where, found=found,
+        suggestion=f"heading CONTINUOUS: the same moment is two buildings. If it is one building, use one name. {hint}".strip(),
+        context="INT. CATHEDRAL AISLE – CONTINUOUS | INT. CHAPEL – CONTINUOUS",
+        group="building", edit=edit,
     )
-    finding = Finding(
-        id="F0237", detector="joins", severity="visible", source="check", ep=4, scene=1,
-        start="00:00.00", where="E03 S03 -> E04 S01", found="cathedral -> chapel",
-        suggestion="heading CONTINUOUS: the same moment is a cathedral before the cut and a chapel "
-        "after it. If it is one building, use one name. " + hint,
-        group="building",
-    )
-    place = _place_card("place:F0237", finding)
 
-    assert place.why == hint
-    assert place.lane == "hand"          # still a person's decision: nothing changes by itself
+
+HINT = (
+    "Canon suggests cathedral: the show's scene headings say cathedral 20 times and chapel 2 times. "
+    "If it is one building, change E04 S01's heading to cathedral."
+)
+
+
+def test_a_place_card_with_a_clear_majority_offers_the_heading_fix():
+    from canon.issues import _card_key, _place_card
+
+    edit = Edit(at="E04.S01.heading", old="chapel", new="cathedral")
+    before = _place_finding("F0237", "E03 S03 -> E04 S01", "cathedral -> chapel", HINT, edit)
+    after = _place_finding("F0238", "E04 S01 -> E05 S01", "chapel -> cathedral", HINT, edit)
+    assert _card_key(before) == _card_key(after)          # one odd heading, one card
+
+    place = _place_card(_card_key(before), [before, after])
+
+    assert place.lane == "check"                           # a person still ticks Fix
+    assert place.fixable == ("F0237", "F0238")
+    assert place.title == "E04 S01: chapel → cathedral"
+    assert place.sentence == (
+        "E04 S01 calls the building a chapel, but the same moment is a cathedral on both sides "
+        "of it. Fix: E04 S01 → cathedral."
+    )
+    assert place.why == HINT
+    assert not any(term in (place.why + place.sentence + place.problem).lower() for term in BANNED)
+
+
+def test_a_place_card_without_a_fix_stays_by_hand():
+    from canon.issues import _card_key, _place_card
+
+    finding = _place_finding("F0248", "E28 S01 -> E29 S01", "manor -> castle")
+    place = _place_card(_card_key(finding), [finding])
+
+    assert place.lane == "hand"
     assert place.fixable == ()
-    assert not any(term in place.why.lower() for term in BANNED)
+    assert place.title == "manor or castle?"
+    assert place.why == "Canon can't tell which name is right. Pick one and edit the heading."

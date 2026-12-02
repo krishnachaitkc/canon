@@ -11,13 +11,14 @@ kind of place (cathedral and chapel, cottage and cabin, manor and castle). Movin
 different places (a barn, then a cottage) is normal, so it is never flagged. Code cannot tell
 whether it is one building or two, so a person decides. When the odd name is in a scene
 heading and the whole show's headings clearly use the other name, Canon suggests that name.
-A person still decides; nothing is changed automatically.
+A person still decides: the heading changes only if they accept the fix.
 """
 
 import re
 from collections import Counter
 from dataclasses import dataclass
 
+from .edits import word_spans
 from .models import Edit, Finding, Scene, Show
 from .parse import format_timestamp
 
@@ -142,23 +143,33 @@ def _times(n: int) -> str:
     return "1 time" if n == 1 else f"{n} times"
 
 
-def place_hint(join: Join, before: str, after: str, heads: Counter) -> str:
-    """'Canon suggests ...' when one name clearly wins across the show's scene headings.
+def place_fix(join: Join, before: str, after: str, heads: Counter) -> tuple[str, Edit | None]:
+    """('Canon suggests ...', the heading edit) when one name clearly wins across the show's
+    scene headings, else ("", None).
 
     Only when the odd name is written in a heading (so there is a heading to edit): a name
     taken from a scene's descriptions, like a church spire seen from a street, is never
-    "corrected".
+    "corrected". The edit swaps that one word in the heading, and only when the word appears
+    there exactly once, so the patch cannot change the wrong word.
     """
     for odd, usual, scene in ((after, before, join.next), (before, after, join.prev)):
         if heading_type(scene) != odd:
             continue
         if heads[usual] >= MIN_USUAL and heads[usual] >= MAJORITY * heads[odd]:
-            return (
+            hint = (
                 f"{PLACE_HINT} {usual}: the show's scene headings say {usual} {_times(heads[usual])} "
                 f"and {odd} {_times(heads[odd])}. If it is one building, change {_label(scene)}'s "
                 f"heading to {usual}."
             )
-    return ""
+            edit = None
+            if len(word_spans(scene.heading, odd)) == 1:
+                edit = Edit(at=f"E{scene.ep:02d}.S{scene.num:02d}.heading", old=odd, new=usual)
+            return hint, edit
+    return "", None
+
+
+def place_hint(join: Join, before: str, after: str, heads: Counter) -> str:
+    return place_fix(join, before, after, heads)[0]
 
 
 def find_joins(show: Show) -> list[Finding]:
@@ -264,7 +275,7 @@ def find_joins(show: Show) -> list[Finding]:
             continue
         if TYPE_FAMILY[before] != TYPE_FAMILY[after]:
             continue
-        hint = place_hint(join, before, after, heads)
+        hint, edit = place_fix(join, before, after, heads)
         findings.append(
             Finding(
                 detector="joins",
@@ -282,6 +293,7 @@ def find_joins(show: Show) -> list[Finding]:
                 ),
                 context=f"{join.prev.heading} | {join.next.heading}"[:200],
                 group="building",
+                edit=edit,
             )
         )
     return findings

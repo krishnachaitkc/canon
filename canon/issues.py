@@ -485,37 +485,58 @@ def _time_card(key: str, findings: list) -> Card:
     )
 
 
-def _place_card(key: str, finding) -> Card:
+def _place_card(key: str, findings: list) -> Card:
+    """A building named two ways in one moment. With a show-wide majority name the card offers
+    the one-word heading fix; without one, a person decides by hand."""
+    finding = findings[0]
     found = getattr(finding, "found", "")
     before, after = (found.split(" -> ") + ["", ""])[:2]
-    sentence = (
-        f"The same moment is {_article(before)} {before} before the cut and "
-        f"{_article(after)} {after} after it. Pick one and fix the heading."
-    )
-    problem = (
-        f"In one continuous moment the building is {_article(before)} {before} before the cut "
-        f"and {_article(after)} {after} after it. The video would draw two different buildings."
-    )
-    suggestion = getattr(finding, "suggestion", "") or ""
-    hint_at = suggestion.find(PLACE_HINT)
-    if hint_at >= 0:
-        why = suggestion[hint_at:]
+    fixable = tuple(f.id for f in findings if is_fixable(f))
+    hint = ""
+    for f in findings:
+        suggestion = getattr(f, "suggestion", "") or ""
+        if PLACE_HINT in suggestion:
+            hint = suggestion[suggestion.find(PLACE_HINT):]
+            break
+    edit = next((f.edit for f in findings if is_fixable(f)), None)
+    if edit is not None:
+        label = edit.at.removesuffix(".heading").replace(".S", " S")
+        side = "on both sides of it" if len(findings) > 1 else "across the cut"
+        title = f"{label}: {edit.old} → {edit.new}"
+        sentence = (
+            f"{label} calls the building {_article(edit.old)} {edit.old}, but the same moment is "
+            f"{_article(edit.new)} {edit.new} {side}. Fix: {label} → {edit.new}."
+        )
+        problem = (
+            f"In one continuous moment the building is {_article(edit.old)} {edit.old} in {label} "
+            f"and {_article(edit.new)} {edit.new} {side}. The video would draw two different buildings."
+        )
+        why = hint
     else:
-        why = "Canon can't tell which name is right. Pick one and edit the heading."
+        title = f"{before} or {after}?" if after else found
+        sentence = (
+            f"The same moment is {_article(before)} {before} before the cut and "
+            f"{_article(after)} {after} after it. Pick one and fix the heading."
+        )
+        problem = (
+            f"In one continuous moment the building is {_article(before)} {before} before the cut "
+            f"and {_article(after)} {after} after it. The video would draw two different buildings."
+        )
+        why = hint or "Canon can't tell which name is right. Pick one and edit the heading."
     return Card(
         id=key,
         kind="place",
-        lane="hand",
-        title=f"{before} or {after}?" if after else found,
-        sentence=sentence,
+        lane=_lane(findings, fixable),
+        title=title,
+        sentence=safe_text(sentence),
         where="seen",
-        places=(finding.id,),
-        fixable=(),
-        episodes=(int(finding.ep),) if finding.ep else (),
-        how_found=_badge([finding]),
+        places=tuple(f.id for f in findings),
+        fixable=fixable,
+        episodes=tuple(sorted({int(f.ep) for f in findings if f.ep})),
+        how_found=_badge(findings),
         problem=safe_text(problem),
         why=safe_text(why),
-        findings=(finding,),
+        findings=tuple(findings),
     )
 
 
@@ -652,6 +673,10 @@ def _card_key(finding) -> str:
             return f"time:{edit.at}|{edit.old}|{edit.new}"
         if group == "time":
             return f"time:{finding.id}"
+        if is_fixable(finding):
+            # Two cuts around one odd heading share one fix, so they share one card.
+            edit = finding.edit
+            return f"place:{edit.at}|{edit.old}|{edit.new}"
         return f"place:{finding.id}"
     if detector == "spelling":
         return f"typo:{group or finding.found}"
@@ -681,7 +706,7 @@ def build_cards(result: dict) -> list[Card]:
             if key.startswith("time:"):
                 cards.append(_time_card(key, grouped))
             else:
-                cards.append(_place_card(key, first))
+                cards.append(_place_card(key, grouped))
         elif first.detector == "spelling":
             cards.append(_typo_card(key, grouped))
         elif first.detector == "format":

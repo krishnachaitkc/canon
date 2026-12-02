@@ -71,7 +71,7 @@ def test_which_notes_mean_real_time(notes, continuous):
 
 from collections import Counter  # noqa: E402
 
-from canon.joins import Join, place_hint  # noqa: E402
+from canon.joins import Join, place_fix, place_hint  # noqa: E402
 
 
 def _scene(ep, num, place, time="CONTINUOUS"):
@@ -165,3 +165,19 @@ def test_a_flip_whose_notes_name_the_light_is_a_check():
     assert [f.source for f in flips] == ["check"]
     assert '("evening")' in flips[0].suggestion
     assert flips[0].edit is not None          # the person can still apply the fix
+
+
+def test_a_clear_majority_comes_with_the_heading_fix():
+    hint, edit = place_fix(_join("CATHEDRAL AISLE", "CHAPEL"), "cathedral", "chapel", Counter(cathedral=20, chapel=2))
+
+    assert hint.startswith("Canon suggests cathedral")
+    assert (edit.at, edit.old, edit.new) == ("E04.S01.heading", "chapel", "cathedral")
+
+
+def test_no_fix_when_the_word_is_twice_in_the_heading():
+    # Which "chapel" to change is not clear, so the card says what to do but fixes nothing.
+    hint, edit = place_fix(_join("CATHEDRAL AISLE", "CHAPEL OF THE OLD CHAPEL"), "cathedral", "chapel",
+                           Counter(cathedral=20, chapel=2))
+
+    assert hint.startswith("Canon suggests cathedral")
+    assert edit is None
