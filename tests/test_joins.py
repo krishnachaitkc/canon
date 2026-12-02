@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from canon.joins import CONTINUOUS_NOTES, TIME_SKIP, find_joins
+from canon.joins import CONTINUOUS_NOTES, TIME_SKIP, find_joins, place_carries_over, place_words
+from canon.models import Beat, Episode, Scene, Show
 from canon.parse import parse_show
 
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "ravenscar"
@@ -17,10 +18,13 @@ def test_time_flip_on_a_continuous_episode_join(findings):
     time = [f for f in findings if f.group == "time"]
 
     assert [f.where for f in time] == ["E01 S02 -> E02 S01"]
-    assert time[0].source == "rule"
+    # The cabin, then the hall gates: the place changes, so time may have passed. Still
+    # flagged, but as a check a person decides, never a one-click rule fix.
+    assert time[0].source == "check"
     assert time[0].found.startswith("NIGHT")
     assert "-> DAY" in time[0].found
     assert 'notes say "Picks up immediately"' in time[0].suggestion
+    assert "The place changes across the cut" in time[0].suggestion
 
 
 def test_the_next_morning_is_not_continuous(findings):
@@ -68,7 +72,6 @@ def test_which_notes_mean_real_time(notes, continuous):
 from collections import Counter  # noqa: E402
 
 from canon.joins import Join, place_hint  # noqa: E402
-from canon.models import Scene  # noqa: E402
 
 
 def _scene(ep, num, place, time="CONTINUOUS"):
@@ -113,3 +116,52 @@ def test_a_name_from_the_descriptions_is_never_corrected():
     hint = place_hint(_join("COBBLESTONE STREET", "CATHEDRAL ENTRANCE"), "church", "cathedral", Counter(cathedral=20))
 
     assert hint == ""
+
+
+# ---- a day/night flip is a rule only when the place carries over ----
+
+@pytest.mark.parametrize(
+    "a, b, same",
+    [
+        ("WOODLAND COTTAGE", "COTTAGE GROUNDS", True),
+        ("RAVENSCAR MANOR - WEST WING BEDCHAMBER", "LADY MARGARET'S BEDCHAMBER", True),
+        ("CASTLE DUNGEON CELL", "CASTLE CORRIDOR", False),        # two rooms of one castle
+        ("RAVENSCAR MANOR - LIBRARY", "RAVENSCAR MANOR - STUDY", False),
+        ("CATHEDRAL STEPS", "WOODLAND PATH", False),
+        ("GREAT HALL / VESTIBULE", "MARGARET'S CHAMBERS", False),
+    ],
+)
+def test_place_carries_over_only_on_a_shared_room_word(a, b, same):
+    assert place_carries_over(Scene(ep=1, num=1, heading="", start=0, end=1, place=a),
+                              Scene(ep=1, num=2, heading="", start=1, end=2, place=b)) is same
+    assert "manor" not in place_words(a) and "castle" not in place_words(a)
+
+
+def _show(place_a, place_b, notes):
+    def scene(ep, place, time):
+        return Scene(ep=ep, num=1, heading=f"INT. {place} – {time}", start=0, end=10, place=place, time=time)
+
+    def shot(ep):
+        return Beat(id=f"E{ep:02d}.S01.B01", ep=ep, scene=1, kind="shot", start=0, end=10, text="A room.")
+
+    return Show(
+        title="t",
+        episodes=[
+            Episode(num=1, scenes=[scene(1, place_a, "NIGHT")], beats=[shot(1)]),
+            Episode(num=2, continuity=notes, scenes=[scene(2, place_b, "DAY")], beats=[shot(2)]),
+        ],
+    )
+
+
+def test_a_flip_in_one_room_is_a_rule():
+    flips = [f for f in find_joins(_show("TIMBER CABIN", "TIMBER CABIN", "Picks up immediately from Episode 1.")) if f.group == "time"]
+    assert [f.source for f in flips] == ["rule"]
+    assert "One of these headings is wrong." in flips[0].suggestion
+
+
+def test_a_flip_whose_notes_name_the_light_is_a_check():
+    notes = "Picks up immediately, continuing the quiet evening in the cabin."
+    flips = [f for f in find_joins(_show("TIMBER CABIN", "TIMBER CABIN", notes)) if f.group == "time"]
+    assert [f.source for f in flips] == ["check"]
+    assert '("evening")' in flips[0].suggestion
+    assert flips[0].edit is not None          # the person can still apply the fix
