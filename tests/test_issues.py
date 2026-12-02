@@ -658,4 +658,7 @@ def test_a_place_card_without_a_fix_stays_by_hand():
     assert place.lane == "hand"
     assert place.fixable == ()
     assert place.title == "manor or castle?"
-    assert place.why == "Canon can't tell which name is right. Pick one and edit the heading."
+    assert place.why == (
+        "Read the two scenes. If it is one building, use the same name in both headings. "
+        "If the characters really go somewhere else, choose 'Not a problem'."
+    )

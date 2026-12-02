@@ -34,7 +34,6 @@ from canon.issues import (
     SEVERITY_WHERE,
     WHERE_LABELS,
     ai_changes,
-    apart_lines,
     build_cards,
     by_hand_rows,
     change_rows,
@@ -1572,12 +1571,6 @@ def _review(state: dict) -> None:
             for index, card in enumerate(kind_cards):
                 with columns[index % 3]:
                     _draw_card(card, run_id, fix, hand)
-
-    kept_apart = apart_lines(result)
-    if kept_apart:
-        with st.expander("Looked alike, kept apart"):
-            for line in kept_apart:
-                st.caption(line)
 
     st.divider()
     if st.button("Next: download →", key=f"next|{run_id}", type="primary"):

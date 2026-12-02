@@ -527,7 +527,10 @@ def _place_card(key: str, findings: list) -> Card:
             f"In one continuous moment the building is {_article(before)} {before} before the cut "
             f"and {_article(after)} {after} after it. The video would draw two different buildings."
         )
-        why = hint or "Canon can't tell which name is right. Pick one and edit the heading."
+        why = hint or (
+            "Read the two scenes. If it is one building, use the same name in both headings. "
+            "If the characters really go somewhere else, choose 'Not a problem'."
+        )
     return Card(
         id=key,
         kind="place",
