@@ -173,12 +173,57 @@ def test_the_voice_card_counts_each_label(recorded):
 def test_the_time_card_names_the_notes_and_the_caution(recorded):
     time = card(build_cards(recorded), "time:E02.S01.time|DAY|NIGHT")
 
+    # The cabin, then the hall gates: the place changes, so the card says why it may be fine.
     assert time.problem == (
         "The notes say E02 picks up immediately after E01, but E01 S2 is NIGHT and E02 S1 "
-        "is DAY. The picture would jump from night to day. "
-        "If time passes between the two places, this is not a mistake."
+        "is DAY. The sky would jump from night to day in the same moment. "
+        "But the place changes (TIMBER CABIN → HALL GATES), so time may have passed. "
+        "If so, this is not a mistake: leave it."
     )
-    assert time.why == "Canon suggests NIGHT to match the scene before it."
+    assert time.why == (
+        "Only if it really is the same moment: E02 S1 continues E01 S2, which is NIGHT, "
+        "so it becomes NIGHT too."
+    )
+
+
+def _flip(fid, where, found, source="rule", suggestion="heading CONTINUOUS, but the time of day flips."):
+    return Finding(
+        id=fid, detector="joins", severity="visible", source=source,
+        confidence="high" if source == "rule" else "low", ep=23, scene=1, start="00:00.00",
+        where=where, found=found, suggestion=suggestion, group="time",
+        edit=Edit(at="E23.S01.time", old="NIGHT", new="DAY"),
+    )
+
+
+def test_a_certain_flip_lists_the_scenes_and_has_no_doubt():
+    from canon.issues import _card_key, _time_card
+
+    findings = [
+        _flip("F0243", "E22 S04 -> E23 S01", "DAY (CONTINUOUS) -> NIGHT (NIGHT)"),
+        _flip("F0244", "E23 S01 -> E24 S01", "NIGHT (NIGHT) -> DAY (DAY)"),
+    ]
+    time = _time_card(_card_key(findings[0]), findings)
+
+    assert time.problem == (
+        "E22 S4 is DAY, E23 S1 is NIGHT and E24 S1 is DAY, but the script says they are one "
+        "continuous moment. The sky would go from day to night and back."
+    )
+    assert time.why == "Two of the three scenes are DAY, so changing only E23 S1 makes them all match."
+
+
+def test_one_certain_cut_is_enough_to_drop_the_doubt():
+    from canon.issues import _card_key, _time_card
+
+    findings = [
+        _flip("F0243", "E22 S04 -> E23 S01", "DAY (CONTINUOUS) -> NIGHT (NIGHT)"),
+        _flip("F0244", "E23 S01 -> E24 S01", "NIGHT (NIGHT) -> DAY (DAY)", source="check",
+              suggestion="heading CONTINUOUS, but the time of day flips. The place changes across "
+              "the cut, so time may have passed. Check before fixing."),
+    ]
+    time = _time_card(_card_key(findings[0]), findings)
+
+    assert "time may have passed" not in time.problem
+    assert not time.why.startswith("Only if")
 
 
 def test_the_place_and_format_cards_say_what_to_do(recorded):

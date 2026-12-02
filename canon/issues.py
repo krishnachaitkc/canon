@@ -404,12 +404,63 @@ def _voice_card(key: str, findings: list, groups: dict, stats: dict) -> Card:
     )
 
 
+DOUBT_PLACE = "The place changes across the cut"
+DOUBT_NOTES = re.compile(r'The notes name the time \("([^"]+)"\)')
+
+
+def _time_doubt(findings: list) -> str:
+    """Why a day/night flip may be intended, in plain words, or "" when it is surely a mistake.
+
+    Only when every cut on the card is in doubt: one certain cut is enough to show the flip
+    is real.
+    """
+    from .parse import split_heading
+
+    if not findings or any(f.source != "check" for f in findings):
+        return ""
+    first = findings[0]
+    text = first.suggestion or ""
+    if DOUBT_PLACE in text:
+        parts = str(first.context or "").split(" | ")
+        places = [split_heading(part)[1] for part in parts] if len(parts) == 2 else []
+        moved = f" ({places[0]} → {places[1]})" if len(places) == 2 and all(places) else ""
+        return (
+            f" But the place changes{moved}, so time may have passed. If so, this is not "
+            "a mistake: leave it."
+        )
+    notes = DOUBT_NOTES.search(text)
+    if notes:
+        return (
+            f' But the notes mention the light ("{notes.group(1)}"), so the change may be on '
+            "purpose. If so, leave it."
+        )
+    return " If time passes between the two places, this is not a mistake."
+
+
+def _time_scenes(findings: list) -> list[tuple[str, str]]:
+    """The scenes the card is about, in story order, with their time of day."""
+    seen: dict[str, str] = {}
+    for f in findings:
+        left, right = (f.where.split(" -> ") + ["", ""])[:2]
+        times = (f.found.split(" -> ") + ["", ""])[:2]
+        for label, time in ((left, times[0]), (right, times[1])):
+            word_ = time.split(" ")[0] if time else ""
+            if label and word_ and label not in seen:
+                seen[label] = word_
+    return sorted(seen.items(), key=lambda item: _natural_scene(item[0]))
+
+
+def _natural_scene(label: str) -> tuple[int, int]:
+    numbers = [int(n) for n in re.findall(r"\d+", label)]
+    return (numbers + [0, 0])[0], (numbers + [0, 0])[1]
+
+
 def _time_card(key: str, findings: list) -> Card:
     first = findings[0]
     edit = first.edit
     fixable = tuple(f.id for f in findings if is_fixable(f))
     episodes = tuple(sorted({int(f.ep) for f in findings if f.ep}))
-    caution = " If time passes between the two places, this is not a mistake."
+    caution = _time_doubt(findings)
     left, right = (first.where.split(" -> ") + ["", ""])[:2]
     left_label, right_label = _scene_short(left), _scene_short(right)
     times = (first.found.split(" -> ") + ["", ""])[:2]
@@ -430,10 +481,17 @@ def _time_card(key: str, findings: list) -> Card:
                 f"Fix: {target} → {edit.new}."
             )
         title = f"{target}: {edit.old} → {edit.new}"
-        if len(findings) > 1:
+        scenes = _time_scenes(findings)
+        if len(findings) > 1 and len(scenes) >= 3:
+            listed = _join_and([f"{_scene_short(label)} is {time}" for label, time in scenes])
+            problem = (
+                f"{listed}, but the script says they are one continuous moment. "
+                f"The sky would go from {edit.new.lower()} to {edit.old.lower()} and back."
+            )
+        elif len(findings) > 1:
             problem = (
                 f"{target_short} is {edit.old} between {edit.new} scenes that continue the same moment. "
-                "The picture would jump."
+                f"The sky would go from {edit.new.lower()} to {edit.old.lower()} and back."
             )
         else:
             match = re.search(r'notes say "([^"]+)"', first.suggestion or "")
@@ -449,15 +507,23 @@ def _time_card(key: str, findings: list) -> Card:
                 lead = f"The script calls the cut {left_label} → {right_label} continuous"
             problem = (
                 f"{lead}, but {left_label} is {early} and {right_label} is {late}. "
-                f"The picture would jump from {early.lower()} to {late.lower()}."
+                f"The sky would jump from {early.lower()} to {late.lower()} in the same moment."
             )
         both = len(findings) > 1 or "also differs" in (first.suggestion or "")
-        if both:
+        matching = [label for label, time in scenes if time == edit.new]
+        if both and len(scenes) >= 3 and matching:
+            why = (
+                f"{word(len(matching)).capitalize()} of the {word(len(scenes))} scenes are {edit.new}, "
+                f"so changing only {target_short} makes them all match."
+            )
+        elif both:
             why = f"Canon suggests {edit.new} to match the scenes on both sides."
         elif target_short == right_label:
-            why = f"Canon suggests {edit.new} to match the scene before it."
+            why = f"{target_short} continues {left_label}, which is {edit.new}, so it becomes {edit.new} too."
         else:
-            why = f"Canon suggests {edit.new} to match the scene after it."
+            why = f"{target_short} runs straight into {right_label}, which is {edit.new}, so it becomes {edit.new} too."
+        if caution:
+            why = f"Only if it really is the same moment: {why}"
     else:
         sentence = safe_text(first.found)
         title = first.found.replace(" -> ", " → ")
