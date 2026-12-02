@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from canon.parse import natural_key, parse_show, read_input
+from canon.parse import natural_key, parse_show, read_input, skipped_files
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLES = ROOT / "samples" / "the_lighthouse_heir"
@@ -142,3 +142,27 @@ def test_start_at_or_after_end_is_an_anomaly(tmp_path):
     assert "start 6.0 >= end 4.0" in show.anomalies[0]
     assert beat.start == 6.0
     assert beat.end == 6.5
+
+
+def test_a_notes_file_next_to_the_episodes_is_skipped(tmp_path):
+    episodes = sorted(Path("samples/saltmarsh_one_mistake").glob("*.txt"))
+    upload = tmp_path / "show.zip"
+    with zipfile.ZipFile(upload, "w") as archive:
+        for file in episodes:
+            archive.writestr(file.name, file.read_bytes())
+        archive.writestr("README.md", "# My show")
+        archive.writestr("notes.txt", "remember the ending")
+
+    show = parse_show(str(upload))
+
+    assert len(show.episodes) == len(episodes)
+    assert skipped_files(str(upload)) == ["README.md", "notes.txt"]
+
+
+def test_files_with_no_episode_number_at_all_still_explain_the_problem(tmp_path):
+    upload = tmp_path / "show.zip"
+    with zipfile.ZipFile(upload, "w") as archive:
+        archive.writestr("notes.txt", "remember the ending")
+
+    with pytest.raises(ValueError, match="can't tell which episode notes.txt is"):
+        parse_show(str(upload))

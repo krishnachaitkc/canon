@@ -120,6 +120,44 @@ def _script_name(name: str) -> bool:
     )
 
 
+def _has_episode_number(name: str, data: bytes) -> bool:
+    try:
+        _episode_number(decode_text(data), name)
+    except ValueError:
+        return False
+    return True
+
+
+def _episodes_only(files: list[tuple[str, bytes]]) -> tuple[list[tuple[str, bytes]], list[str]]:
+    """(episode files, skipped names). A notes.txt or README.md next to the episodes has no
+    episode number, so it is skipped. When no file has one, all are kept, so the parser can
+    say what is wrong instead of finding nothing."""
+    kept = [(name, data) for name, data in files if _has_episode_number(name, data)]
+    if not kept:
+        return files, []
+    names = {name for name, _ in kept}
+    skipped = [name.replace("\\", "/").rsplit("/", 1)[-1] for name, _ in files if name not in names]
+    return kept, skipped
+
+
+def skipped_files(input_source: str) -> list[str]:
+    """Files in the upload that were skipped because they have no episode number."""
+    try:
+        if os.path.isdir(input_source):
+            pairs = []
+            for name in sorted(os.listdir(input_source), key=natural_key):
+                path = os.path.join(input_source, name)
+                if _script_name(name) and os.path.isfile(path):
+                    with open(path, "rb") as fh:
+                        pairs.append((name, fh.read()))
+        else:
+            with zipfile.ZipFile(input_source) as zf:
+                pairs = [(n, zf.read(n)) for n in zf.namelist() if _script_name(n)]
+    except (OSError, zipfile.BadZipFile):
+        return []
+    return _episodes_only(pairs)[1]
+
+
 def read_bytes(input_source: str) -> list[tuple[str, bytes]]:
     """(filename, raw bytes) for every script in a folder or zip, in natural order."""
     if os.path.isdir(input_source):
@@ -135,12 +173,12 @@ def read_bytes(input_source: str) -> list[tuple[str, bytes]]:
         for name in names:
             with open(os.path.join(input_source, name), "rb") as fh:
                 out.append((name, fh.read()))
-        return out
+        return _episodes_only(out)[0]
     if os.path.isfile(input_source) and zipfile.is_zipfile(input_source):
         try:
             with zipfile.ZipFile(input_source) as zf:
                 names = sorted((name for name in zf.namelist() if _script_name(name)), key=natural_key)
-                return [(name, zf.read(name)) for name in names]
+                return _episodes_only([(name, zf.read(name)) for name in names])[0]
         except (zipfile.BadZipFile, OSError) as exc:
             raise ValueError("The .zip file is damaged and cannot be opened. Zip the scripts again.") from exc
     if os.path.isfile(input_source):

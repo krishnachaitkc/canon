@@ -42,14 +42,12 @@ from canon.issues import (
     download_summary,
     issue_rows,
     metrics,
-    progress_text,
     ready_places,
-    will_fix_count,
     safe_text,
     status,
 )
 from canon.patch import patch
-from canon.parse import parse_show
+from canon.parse import parse_show, skipped_files
 from canon.pipeline import run
 
 ROOT = Path(__file__).resolve().parent
@@ -762,6 +760,11 @@ def _episode_ranges(episodes: tuple[int, ...]) -> str:
     return ", ".join(parts)
 
 
+def _count(n: int, word: str) -> str:
+    """'1 episode', '3 episodes', '1,204 spoken lines'."""
+    return f"{n:,} {word}{'' if n == 1 else 's'}"
+
+
 def _start_run(
     input_mode: str,
     uploads,
@@ -925,10 +928,14 @@ def _start_run(
             1 for episode in show.episodes for beat in episode.beats if beat.kind == "line"
         )
         input_stats = (
-            f"Read {len(show.episodes)} episodes · {spoken:,} spoken lines · {scenes} scenes."
+            f"Read {_count(len(show.episodes), 'episode')} · {_count(spoken, 'spoken line')} · "
+            f"{_count(scenes, 'scene')}."
         )
         if show.unconsumed_lines:
-            input_stats += f" {show.unconsumed_lines} lines were not understood."
+            input_stats += f" {_count(show.unconsumed_lines, 'line')} {'was' if show.unconsumed_lines == 1 else 'were'} not understood."
+        skipped = skipped_files(input_path)
+        if skipped:
+            input_stats += f" Skipped (no episode number): {', '.join(skipped)}."
         if not scenes or not spoken:
             input_warning = (
                 "Canon found no scenes or spoken lines in these files, so there was little to "
@@ -1205,15 +1212,7 @@ def _sidebar() -> None:
 
         state = st.session_state.get("canon_run")
         if state and state.get("manifest", {}).get("complete"):
-            cards = build_cards(state["result"])
-            fix = _fix_map(state["run_id"])
-            hand = _hand_map(state["run_id"])
-            decided = decided_count(cards, fix, hand)
             st.divider()
-            st.caption(
-                f"✓ {state.get('label', 'Sample show')} · {state.get('checker', 'Code only')} · "
-                f"{len(cards)} issues · {decided} decided"
-            )
             if st.button("Clear", key="clear_run"):
                 _clear_decisions(state["run_id"])
                 st.session_state["canon_run"] = None
@@ -1583,15 +1582,7 @@ def _review(state: dict) -> None:
     total = len(cards)
     finished = bool(st.session_state.get(f"finished|{run_id}"))
     decided = total if finished else decided_count(cards, fix, hand)
-    st.progress(decided / total if total else 0.0, text=f"Decided {decided} of {total} issues")
-    if finished:
-        places = will_fix_count(cards, fix)
-        st.caption(
-            f"Ready to fix: all fixed · the other cards are left as they are · "
-            f"{places} {'place' if places == 1 else 'places'} will be fixed"
-        )
-    else:
-        st.caption(progress_text(cards, fix, hand))
+    st.progress(decided / total if total else 0.0)
 
     ready = ready_places(cards)
     ready_issues = sum(1 for card in cards if card.lane == "ready")

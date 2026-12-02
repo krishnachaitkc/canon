@@ -267,7 +267,7 @@ def test_the_app_runs_the_sample_offline_and_shows_cards_and_metrics():
     shown = " ".join(item.value for item in at.caption) + " ".join(m.value for m in at.markdown)
     assert "One click: Fix all ready." not in shown
     assert "Read each card, then press Fix." not in shown
-    assert any(value.startswith("Ready 0 of") for value in (item.value for item in at.caption))
+    assert not any(value.startswith("Ready 0 of") for value in (item.value for item in at.caption))
     assert not [button for button in at.button if button.label == "Details"]  # no Details buttons
     shown = " ".join(markdown.value for markdown in at.markdown)
     assert all(card.title in shown for card in cards)
@@ -338,8 +338,7 @@ def test_fix_all_ready_fills_the_bar_and_offers_the_download_beside_it():
     assert not at.exception and not at.error
     bar = at.get("progress")[0]
     assert bar.value == 100
-    total = len(build_cards(at.session_state["canon_run"]["result"]))
-    assert f"Decided {total} of {total} issues" in str(bar.proto.text)
+    assert not bar.proto.text  # just the bar, no words around it
     downloads = [d for d in at.get("download_button") if "dl_review" in str(d.proto.id)]
     assert len(downloads) == 1
     assert at.session_state[f"fixed|{run_id}"]["zip"][:2] == b"PK"   # a real zip

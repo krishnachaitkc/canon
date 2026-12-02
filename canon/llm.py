@@ -23,6 +23,9 @@ JSON_RULE = '\n\nReturn strict, valid JSON. Escape any double quote inside a str
 BACKOFFS = (10, 25, 40, 55, 70)
 MAX_INVALID = 3
 MAX_RATE_LIMIT = 8
+# A provider can ask for a wait of an hour or more. Waiting that long looks like a frozen app,
+# so a longer wait moves on to the next model (and, past the last one, to Code only).
+MAX_RATE_WAIT = 90
 # Nothing arrives until a reasoning answer is done. The slowest real answer measured on the
 # 50-episode show took 164 s; a call that passes 240 s has stalled, and its retry usually answers
 # quickly (one stalled call measured 300 s, then 55 s on the retry). A stalled call is retried
@@ -877,8 +880,10 @@ def _call_model(
             daily, delay = _rate_info(response)
             if daily:
                 raise _NextModel(f"daily quota reached ({_sanitize(response.text, key)})")
+            if delay > MAX_RATE_WAIT:
+                raise _NextModel(f"rate limited, asked to wait {int(delay)} s")
             _raise_gap(provider)
-            _sleep(delay)
+            _sleep(max(0.0, delay))
             rate_attempt += 1
             if rate_attempt > MAX_RATE_LIMIT:
                 raise _NextModel("rate limited too many times")

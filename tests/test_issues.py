@@ -150,7 +150,7 @@ def test_the_name_card_counts_each_spelling(recorded):
     )
     assert ravens.why == (
         "The AI checked that these are one name. 'Ravenscar' is used most (5 of 7 times), "
-        "so Canon suggests it. You can pick another in Details."
+        "so Canon suggests it."
     )
 
 
@@ -165,7 +165,7 @@ def test_the_voice_card_counts_each_label(recorded):
     )
     assert lord.why == (
         "The AI checked that these are one person. 'EDMUND' is used most (6 of 9 lines), "
-        "so Canon suggests it. You can pick another in Details."
+        "so Canon suggests it."
     )
     assert disguise.problem == (
         "HOODED FIGURE and MARGARET are the same person, so they should share one voice. "
@@ -359,7 +359,7 @@ def test_the_name_card_says_when_the_ai_picked_a_less_used_spelling():
     )
     assert name.why == (
         "The AI checked that these are one name. The AI picked 'Alpha' (1 of 6 times), not "
-        "the most used one. You can pick another in Details."
+        "the most used one."
     )
 
 
@@ -733,16 +733,16 @@ def test_the_reason_never_overstates_the_choice():
     # A near tie is never given as a reason: the person picks.
     assert close == (
         "The AI checked that these are one name. 'Ashburton' (10) and 'Ashburn' (9) are used "
-        "almost equally, so pick the right one in Details."
+        "almost equally, so check which one is right before you fix it."
     )
     assert clear == (
         "The AI checked that these are one name. 'Clarissa' is used most (74 of 75 times), so "
-        "Canon suggests it. You can pick another in Details."
+        "Canon suggests it."
     )
     # Without the AI, the card must not claim the AI checked anything.
     assert code.startswith("Canon's code thinks these are one name; no AI checked it.")
     assert _choice_why("X", {}, "times", "ai", "name") == (
-        "The AI checked that these are one name. Canon suggests 'X'. You can pick another in Details."
+        "The AI checked that these are one name. Canon suggests 'X'."
     )
 
 

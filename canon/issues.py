@@ -196,24 +196,23 @@ def _choice_why(chosen: str, counts: dict[str, int], unit: str, source: str, wha
     else:
         checked = f"Canon's code thinks these are one {what}; no AI checked it."
     if not counts:
-        return f"{checked} Canon suggests '{chosen}'. You can pick another in Details."
+        return f"{checked} Canon suggests '{chosen}'."
     total = sum(counts.values())
     picked = counts.get(chosen, 0)
     rivals = sorted(((n, s) for s, n in counts.items() if s != chosen), reverse=True)
     if rivals and picked < rivals[0][0]:
         return (
             f"{checked} The AI picked '{chosen}' ({picked} of {total} {unit}), not the most used "
-            "one. You can pick another in Details."
+            "one."
         )
     if rivals and 5 * rivals[0][0] >= 4 * picked:  # the runner-up has 80% or more: a close call
         runner_n, runner = rivals[0]
         return (
             f"{checked} '{chosen}' ({picked}) and '{runner}' ({runner_n}) are used almost "
-            "equally, so pick the right one in Details."
+            "equally, so check which one is right before you fix it."
         )
     return (
-        f"{checked} '{chosen}' is used most ({picked} of {total} {unit}), so Canon suggests it. "
-        "You can pick another in Details."
+        f"{checked} '{chosen}' is used most ({picked} of {total} {unit}), so Canon suggests it."
     )
 
 

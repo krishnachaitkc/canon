@@ -129,6 +129,22 @@ def test_per_day_429_switches_model_and_logs(monkeypatch, caplog):
     assert "model switch" in caplog.text
 
 
+def test_a_very_long_rate_limit_wait_moves_on_instead_of_sleeping(monkeypatch):
+    slept = []
+    monkeypatch.setattr(llm, "_sleep", slept.append)
+    limited = FakeResponse(429, text="slow down", headers={"Retry-After": "3600"})
+    calls = []
+    mock_post(monkeypatch, [limited, openai_response('{"ok": true}')], calls)
+
+    result = llm.generate(
+        "names", "prompt", Out, models=["deepseek/deepseek-flash", "deepseek/deepseek-reasoner"]
+    )
+
+    assert result.ok is True
+    assert calls[1]["json"]["model"] == "deepseek-reasoner"
+    assert all(seconds <= llm.MAX_RATE_WAIT for seconds in slept)
+
+
 def test_every_model_out_of_quota_raises(monkeypatch):
     limited = FakeResponse(
         429,
